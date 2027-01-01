@@ -500,22 +500,22 @@ export class PluginDomMounter {
           const card = document.createElement("div");
           const cleanNodeId = item.canvasLink?.nodeId?.replace(/^#/, "");
           const isSelectedCard = Boolean(cleanNodeId && selectedIdsSet.has(cleanNodeId));
-          const dotTone = item.statusDot ?? "active";
+          const tone = item.statusDot ?? "active";
           card.className = `entity-chip entity-card ks-plugin-list-card${isSelectedCard ? " active" : ""}`;
           card.dataset.itemId = item.id;
-          card.dataset.tone = dotTone;
+          card.dataset.tone = tone;
           if (cleanNodeId) {
             card.dataset.nodeId = cleanNodeId;
           }
 
-          const dotColor =
-            dotTone === "falsified"
+          const pulseColor =
+            tone === "falsified"
               ? "#F43F5E"
-              : dotTone === "stale"
+              : tone === "stale"
                 ? "#F59E0B"
-                : dotTone === "info"
+                : tone === "info"
                   ? "#38BDF8"
-                  : dotTone === "neutral"
+                  : tone === "neutral"
                     ? "#78756E"
                     : "#10B981";
 
@@ -523,12 +523,11 @@ export class PluginDomMounter {
           card.innerHTML = `
             <div class="entity-chip-top entity-card-top">
               <span class="entity-chip-name ks-plugin-item-title-wrap">
-                <span class="ks-plugin-status-dot" data-slot="badge-dot" data-tone="${escapePluginHtml(dotTone)}" style="background:${dotColor};"></span>
                 <span class="entity-name">${escapePluginHtml(item.title)}</span>
               </span>
               ${
                 rightBadge
-                  ? `<span class="entity-chip-count entity-count-pill" data-tone="${escapePluginHtml(dotTone)}">${escapePluginHtml(rightBadge)}</span>`
+                  ? `<span class="entity-chip-count entity-count-pill" data-tone="${escapePluginHtml(tone)}">${escapePluginHtml(rightBadge)}</span>`
                   : ""
               }
             </div>
@@ -538,9 +537,9 @@ export class PluginDomMounter {
           if (item.canvasLink) {
             card.addEventListener("mouseenter", () => {
               if (item.canvasLink?.highlightNodesOnHover?.length) {
-                this.env.pulseNodes(item.canvasLink.highlightNodesOnHover, dotColor);
+                this.env.pulseNodes(item.canvasLink.highlightNodesOnHover, pulseColor);
               } else if (item.canvasLink?.nodeId) {
-                this.env.pulseNodes([item.canvasLink.nodeId], dotColor);
+                this.env.pulseNodes([item.canvasLink.nodeId], pulseColor);
               }
             });
           }

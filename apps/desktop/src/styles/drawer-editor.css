@@ -308,13 +308,6 @@
     gap: 7px;
     min-width: 0;
   }
-  .wi-sb-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--wi-sandbox-accent, #a855f7);
-    flex-shrink: 0;
-  }
   .wi-sb-branch-name {
     font-family: var(--font-sans);
     font-size: 12px;
@@ -487,14 +480,6 @@
     color: #d4d2ca;
     white-space: nowrap;
   }
-  .doc-diff-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #38bdf8;
-    display: inline-block;
-    flex-shrink: 0;
-  }
   .doc-diff-summary {
     font-size: var(--fs-sm);
     font-weight: 600;
@@ -639,7 +624,7 @@
     margin-left: 6px;
   }
 
-  /* Keystave CodeMirror 6 Blueprint AST Chips (shadcn/ui Badge style — uniform 1px border + circular dot) */
+  /* Keystave CodeMirror 6 AST tokens */
   .cm-ks-pill {
     margin: 0 2px;
     cursor: pointer;
@@ -673,91 +658,24 @@
     border-color: #363430;
     color: #faf9f5;
   }
-  .cm-ks-pill:not(:where(.ks-status-chip))::before {
-    content: "";
-    width: 4.5px;
-    height: 4.5px;
-    border-radius: 50%;
-    background: #6c6a64;
-    flex-shrink: 0;
-  }
-  .cm-ks-date_tag::before {
-    display: none;
-  }
   .cm-ks-node_type {
     color: #d4d2ca;
-  }
-  .cm-ks-type-evidence::before,
-  .cm-ks-type-outcome::before {
-    background: #45bf82;
-  }
-  .cm-ks-type-outcome::before {
-    background: transparent;
-    border: 1.4px solid #45bf82;
-    box-sizing: border-box;
-  }
-  .cm-ks-type-claim::before {
-    background: #2dbed7;
-  }
-  .cm-ks-type-question::before {
-    background: transparent;
-    border: 1.4px solid #c487e8;
-    box-sizing: border-box;
-  }
-  .cm-ks-type-option::before {
-    background: transparent;
-    border: 1.4px solid #6d9df5;
-    box-sizing: border-box;
-  }
-  .cm-ks-type-decision::before {
-    background: #6d9df5;
-  }
-  .cm-ks-type-principle::before {
-    background: #ede8d9;
-  }
-  .cm-ks-type-goal::before {
-    background: transparent;
-    border: 1.4px solid #ede8d9;
-    box-sizing: border-box;
-  }
-  .cm-ks-type-unclassified::before {
-    background: transparent;
-    border: 1.3px solid #a09d96;
-    box-sizing: border-box;
   }
   .cm-ks-node_id {
     color: #faf9f5;
   }
-  .cm-ks-node_id::before {
-    background: #f59e0b;
-  }
   .cm-ks-date_tag {
     color: #a09d96;
-  }
-  .cm-ks-entity_tag::before {
-    background: #38bdf8;
   }
   .cm-ks-entity_tag.has-entity-avatar {
     padding-left: 3px;
     gap: 4px;
   }
-  .cm-ks-entity_tag.has-entity-avatar::before {
-    display: none;
-  }
   .cm-ks-entity_tag.has-entity-avatar .ks-entity-avatar {
     pointer-events: none;
   }
-  .cm-ks-edge_positive::before {
-    background: #10b981;
-  }
   .cm-ks-edge_negative {
     color: #fda4af;
-  }
-  .cm-ks-edge_negative::before {
-    background: #f43f5e;
-  }
-  .cm-ks-source_ref::before {
-    background: #818cf8;
   }
 
   /* ── Keystave AST Floating Autocomplete Menu (.cm-ks-autocomplete-menu) ── */
@@ -828,25 +746,6 @@
     gap: 6px;
     min-width: 0;
     flex-shrink: 0;
-  }
-  .cm-ks-ac-dot {
-    width: 4.5px;
-    height: 4.5px;
-    border-radius: 50%;
-    background: #818cf8;
-    flex-shrink: 0;
-  }
-  .cm-ks-ac-dot[data-ac-kind="node_type"] {
-    background: #10b981;
-  }
-  .cm-ks-ac-dot[data-ac-kind="edge_rel"] {
-    background: #818cf8;
-  }
-  .cm-ks-ac-dot[data-ac-kind="node_id"] {
-    background: #f59e0b;
-  }
-  .cm-ks-ac-dot[data-ac-kind="entity_or_date"] {
-    background: #38bdf8;
   }
   .cm-ks-ac-label {
     font-weight: 600;
@@ -931,29 +830,11 @@
     margin-right: 5px;
     vertical-align: -2.5px;
   }
-  .smb-ext-dot {
-    display: inline-block;
-    width: 5px;
-    height: 5px;
-    margin-right: 5px;
-    vertical-align: 0.14em;
-    border-radius: 50%;
-    background: rgba(161, 161, 170, 0.48);
-  }
-  .smb-badge[data-extraction-state="extracted"] .smb-ext-dot {
-    background: #818cf8;
-  }
   .smb-badge[data-extraction-state="updated_pending"] {
     color: #fbbf24;
   }
-  .smb-badge[data-extraction-state="updated_pending"] .smb-ext-dot {
-    background: #f59e0b;
-  }
   .smb-badge.is-newer-format {
     color: #fca5a5;
-  }
-  .smb-badge.is-newer-format .smb-ext-dot {
-    background: #ef4444;
   }
   .source-manuscript-bar[data-newer-format="true"] {
     border-color: rgba(239, 68, 68, 0.38);
@@ -1056,13 +937,6 @@
     align-items: center;
     gap: 7px;
     min-width: 0;
-  }
-  .source-extract-confirm-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #818cf8;
-    flex-shrink: 0;
   }
   .source-extract-confirm-title {
     font-size: 13px;

@@ -33,14 +33,14 @@ export function shouldAutoEnablePerfHud(): boolean {
   return false;
 }
 
-function statusDotColor(p95Ms: number): string {
+function frameTimeColor(p95Ms: number): string {
   if (p95Ms <= 16.6) return "#34d399";
   if (p95Ms <= 25.0) return "#fbbf24";
   return "#f87171";
 }
 
 export function formatPerfHudReportHtml(report: FrameProfilerReport): string {
-  const dotColor = statusDotColor(report.total.p95);
+  const p95Color = frameTimeColor(report.total.p95);
   const heapLabel = report.jsHeapUsedMb !== null ? `${report.jsHeapUsedMb.toFixed(1)} MB` : "n/a";
   const phaseRows = FRAME_PERF_PHASES.filter((p) => p !== "total")
     .map((phase) => {
@@ -54,15 +54,12 @@ export function formatPerfHudReportHtml(report: FrameProfilerReport): string {
 
   return `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:6px;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.08);">
-      <div style="display:flex;align-items:center;gap:6px;font-weight:600;letter-spacing:0.04em;color:#f8fafc;">
-        <span data-slot="badge-dot" style="width:5px;height:5px;border-radius:9999px;background:${dotColor};display:inline-block;"></span>
-        <span>CANVAS PERF</span>
-      </div>
+      <span style="font-weight:600;letter-spacing:0.04em;color:#f8fafc;">CANVAS PERF</span>
       <span style="color:#e2e8f0;font-weight:600;">${report.fps.toFixed(1)} FPS (n=${report.sampleCount})</span>
     </div>
     <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:3px;">
       <span style="color:rgba(226,232,240,0.68);">frame (p50/p95/p99)</span>
-      <span style="color:#f8fafc;">${report.total.p50.toFixed(2)} / ${report.total.p95.toFixed(2)} / ${report.total.p99.toFixed(2)} ms</span>
+      <span style="color:#f8fafc;">${report.total.p50.toFixed(2)} / <span style="color:${p95Color};">${report.total.p95.toFixed(2)}</span> / ${report.total.p99.toFixed(2)} ms</span>
     </div>
     <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:3px;">
       <span style="color:rgba(226,232,240,0.68);">nodes / edges</span>

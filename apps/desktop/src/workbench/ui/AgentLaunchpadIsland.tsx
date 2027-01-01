@@ -78,7 +78,6 @@ export function AgentQuickConfirmPopoverPortal() {
       >
         <div className="source-extract-confirm-top">
           <div className="source-extract-confirm-head">
-            <span className="source-extract-confirm-dot" aria-hidden="true" />
             <span className="source-extract-confirm-title">{titleText}</span>
           </div>
           <span className="source-extract-confirm-badge">{badgeText}</span>
@@ -393,20 +392,14 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                   aria-controls="agent-launchpad-mcp-card"
                   tabIndex={activeTrack === "mcp" ? 0 : -1}
                   data-launchpad-track="mcp"
+                  aria-description={mcpStatusText}
                   onClick={(ev) => {
                     ev.stopPropagation();
                     selectTrack("mcp");
                   }}
                 >
-                  <Icon name="plug" className="ap-launchpad-track-icon" />
+                  <Icon name={isMcpConnected ? "check" : "plug"} className="ap-launchpad-track-icon" />
                   <span>{t("agent.launchpadMcpTitle")}</span>
-                  {isMcpConnected ? (
-                    <span
-                      className="ap-launchpad-live-dot"
-                      data-mcp-connected-dot="true"
-                      aria-hidden="true"
-                    />
-                  ) : null}
                 </button>
               </div>
 
@@ -432,13 +425,10 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                     {localRuntime ? (
                       <>
                         <span className="ap-launchpad-local-label">
-                          <span className="ap-launchpad-status-dot is-live" aria-hidden="true" />
-                          <span>
-                            {tf("agent.quickLocalDetected", {
-                              runtime: localRuntime.runtimeLabel,
-                              model: localRuntime.model,
-                            })}
-                          </span>
+                          {tf("agent.quickLocalDetected", {
+                            runtime: localRuntime.runtimeLabel,
+                            model: localRuntime.model,
+                          })}
                         </span>
                         <button
                           type="button"
@@ -636,12 +626,9 @@ export function AgentLaunchpadIsland({ container }: AgentLaunchpadIslandProps = 
                     <span
                       className={`ap-launchpad-tag${isMcpConnected ? " is-connected" : ""}`}
                       id="agent-launchpad-mcp-status"
+                      role="status"
                     >
-                      <span
-                        className={`ap-launchpad-status-dot${isMcpConnected ? " is-live" : ""}`}
-                        aria-hidden="true"
-                      />
-                      <span>{mcpStatusText}</span>
+                      {mcpStatusText}
                     </span>
                   </div>
 

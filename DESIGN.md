@@ -193,21 +193,21 @@ components:
     textColor: "#f4f4f8"
     typography: "{typography.user-message}"
     rounded: "{rounded.bubble}"
+  label-tier-case:
+    textColor: "{colors.tier-case}"
+  label-tier-principle:
+    textColor: "{colors.tier-principle}"
+  label-tier-source:
+    textColor: "{colors.tier-source}"
+  label-status-active:
+    textColor: "{colors.status-active}"
+  label-status-stale:
+    textColor: "{colors.status-stale}"
+  label-status-falsified:
+    textColor: "{colors.status-falsified}"
   assistant-reply:
     textColor: "#d4d4df"
     typography: "{typography.assistant-reply}"
-  dot-tier-case:
-    backgroundColor: "{colors.tier-case}"
-  dot-tier-principle:
-    backgroundColor: "{colors.tier-principle}"
-  dot-tier-source:
-    backgroundColor: "{colors.tier-source}"
-  dot-status-active:
-    backgroundColor: "{colors.status-active}"
-  dot-status-stale:
-    backgroundColor: "{colors.status-stale}"
-  dot-status-falsified:
-    backgroundColor: "{colors.status-falsified}"
 # End of generated tokens
 ---
 
@@ -217,7 +217,7 @@ components:
 
 Editorial Obsidian is Keystave’s dark desktop interface. People tracing a claim across documents need to distinguish evidence, dates and node status at a glance. Near-black panels, quiet dividers and compact controls keep the canvas and the document in focus. Reserve strong color for document tiers, node status and the independently themed canvas.
 
-- Draw uniform `1px` borders on all four sides. Show status with a circular dot. Never highlight a left edge.
+- Draw uniform `1px` borders on all four sides. Use clear status text. Never place a decorative dot before, after or between labels. Never highlight a left edge.
 - Give each dialog one ivory primary action with dark text. Use ghost buttons for secondary actions.
 - Set interface text and titles in Plus Jakarta Sans. Reserve JetBrains Mono for technical content.
 - Seat segmented controls in recessed tracks. A sliding pill marks the selection.
@@ -290,7 +290,7 @@ Keep `#ks-react-portal` (`--z-react-portal`) above menus and autocomplete. Place
 
 Use the named `rounded` values in the YAML. Keep the drawer square. Use `badge` for micro-pills and badges, `tab` for segmented tabs and sliders, `item` for HUD buttons, cards, menu items and chips, and `control` for dialog inputs, buttons and tracks. Menus and user bubbles share a radius. Dialogs have the largest corners. Never give text chips or badges `99px` or `999px` stadium ends.
 
-Use `50%` rounding for dots. Keep chip, badge and pill status dots at `4.5–5px`. Standalone indicators outside chips can reach `6px`.
+The ban on dots beside labels covers React, imperative HTML, CSS pseudo-elements, plugins and text drawn on the canvas. Icon-only controls can carry a notification marker. Charts, grids, radio controls and user-authored content retain their own visual semantics.
 
 Scrollable containers use flush, edge-hugging `4px` WebKit thumbs in [tokens.css](apps/desktop/src/styles/tokens.css). Keep `*::-webkit-scrollbar*` unlayered. Apply `scrollbar-width` and `scrollbar-color` only inside `@supports not selector(::-webkit-scrollbar)`. See [PIT-51](docs/lessons/pitfalls.md).
 
@@ -356,8 +356,8 @@ Consult the implementations for states and behavior beyond the YAML properties.
 
 ### Chips, badges & flat rows
 
-- Every chip, tag, status badge, and AST pill uses a uniform `1px` 4-sided border, no tinted fill, and a `4.5–5px` circular dot for status.
-- Use [`.ks-status-chip`](apps/desktop/src/styles/tokens.css) for graphite status labels in React and imperative HUD markup. The neutral control surface, hairline and medium-weight sans label stay constant. Set `data-tone` to `active`, `stale` / `warning`, `falsified` / `danger` or `info`. Only the dot and its faint ring carry the hue. Unknown states use gray. Canvas themes, branch palettes and editor plugins can set `--status-chip-accent` on the chip.
+- Every chip, tag, status badge and AST pill uses a uniform `1px` border, a neutral fill and a readable label. Never pair a dot with text. Use a recognizable line icon when it communicates a distinct function.
+- Use [`.ks-status-chip`](apps/desktop/src/styles/tokens.css) for graphite status labels in React and imperative HUD markup. Keep the control surface neutral and the sans label medium weight. Set `data-tone` to `active`, `stale` / `warning`, `falsified` / `danger` or `info`. Mix the accent lightly into the text and uniform hairline. Unknown states use gray. Canvas themes, branch palettes and editor plugins can set `--status-chip-accent` on the chip.
 - Use the default height in the dock, document properties and settings. Use `data-size="compact"` for inline statuses, dense cards and comparison rows. Keep dates and identifiers in mono. Ordinary tags, numeric counters and filter buttons retain their own styles.
 - Flat sidebar rows (`.entity-chip`, `.chronicle-node-item`, `.mutation-card`) sit transparent at rest and elevate cleanly on hover/active without nested sub-boxes. Sidebar extraction controls (`#sidebar-batch-extract-btn` without duplicate counts, `.tree-extract-action-btn`) use the borderless `extractNodes` (`mgc_workflow_line`) icon with restrained indigo hover tint ([PIT-49](docs/lessons/pitfalls.md)).
 - Short-identifier chips stay single-line with `text-overflow: ellipsis` paired with `#ks-hud-tooltip` (structured `card` tooltips support `data-interactive` hover-bridge navigation to documents and `@source` citations). Multi-line status/metadata rows flow as inline-block text with leading inline icons.
@@ -368,6 +368,7 @@ Consult the implementations for states and behavior beyond the YAML properties.
 - **Button hover** darkens ivory from `--primary` to `--primary-hover`. Neutral dark buttons brighten to `--surface-control-hover`. Use the same tokens in Base UI and legacy CSS.
 - **[Box select](docs/modules/canvas-engine.md#5-selection-node-detail-cards--pointer-gestures)** sits beside the zoom readout. Its pressed state shows the gesture hint and a crosshair. Hide the floating inspector while selecting. Draw the rectangle with a 1px neutral outline and translucent fill.
 - **Canvas guidance.** Group the built-in agent and MCP under one **Follow** button with independently labeled switches. Use a navigation arrow when following. Keep pause and return one click away during guidance. On narrow windows preserve the return button, with tooltips and accessible names when labels collapse. See [top bar layout](docs/modules/workbench-and-editor.md#21-top-bar-headerks-topbar) and [selection preview and follow behavior](docs/modules/assistant.md#2-panel-composer--context-chips).
+- **Project folders.** Existing projects open in a compact dialog. Show the old project name in the relocation description. Group the selected folder name and change action above the full selectable path. Use neutral text without a decorative icon.
 - **Extraction.** Group **Auto-extract** and **Manual extraction** in one tabbed dialog. The body and nested lists scroll vertically only. Leave room for row hover backgrounds inside the scroll area. Above Settings, use the tray and sparkle icon alone when off. Show a status dot at rest and a ring for the active phase. Rotate a short arc for work with no known total, respecting reduced motion. Keep the amber dot visible if work and review overlap. Show [details on hover or keyboard focus](docs/modules/workbench-and-editor.md#31-quick-notes-and-extraction).
 - **Agent confirmations** use a [fixed Base UI positioner](apps/desktop/src/workbench/ui/AgentLaunchpadIsland.tsx) anchored to the invoking button. It follows the button during resize, leaves 12px at viewport edges and scrolls vertically when space is tight.
 - **Dialogs** use a cool obsidian Base UI `Dialog` shell with an unboxed footer and no filler subtitles. Never use native `alert`, `confirm` or `prompt`. The standard overlay blurs the workspace by 10px. The legacy plugin fallback (`.ks-modal-backdrop`) uses 12px.
@@ -388,7 +389,7 @@ Explicit levels move the ivory thumb and fill together. During a drag the fill e
 
 [agent.css](apps/desktop/src/styles/agent.css) gives `#agent-panel-view` the cool dialog palette and a spacious reading scale. Keep the same centered reading column (`max-width: 680px`) in docked and full-stage views. The empty state has a welcome message and a single column of suggestions divided by hairlines.
 
-User messages use filled, borderless `.ap-bubble` elements. Assistant replies sit directly on the surface. Keep thinking and tool traces in borderless wells. Reserve bordered `.ap-card` elements for actions and results. Wrap approval targets and keep both actions together below the hint when space is tight. Use circular status dots.
+User messages use filled, borderless `.ap-bubble` elements. Assistant replies sit directly on the surface. Keep thinking and tool traces in borderless wells. Reserve bordered `.ap-card` elements for actions and results. Wrap approval targets and keep both actions together below the hint when space is tight. Use words for background activity and pending approvals.
 
 ### Inputs
 
@@ -411,7 +412,7 @@ Set dialog inputs and textareas in recessed `--surface-well` controls with `--bo
 
 ## Do's and Don'ts
 
-- **Do** use [shared variables](apps/desktop/src/styles/tokens.css) before reaching for literal hex colors. Keep chip, badge and pill borders uniform at `1px` on all four sides with `4.5–5px` status dots. Use sky for cases, amber for principles and indigo for sources.
+- **Do** use [shared variables](apps/desktop/src/styles/tokens.css) before reaching for literal hex colors. Keep chip, badge and pill borders uniform at `1px` on all four sides. Use sky for cases, amber for principles and indigo for sources.
 - **Do** give each dialog one ivory primary action. Keep settings rows borderless with hover feedback. Keep the CodeMirror gutter opaque and flush left.
 - **Don't** highlight a left edge with `border-left` or `border-s`. Avoid tinted chip fills, semantic hues on structural borders, `99px` or `999px` stadium pills, nested bordered cards and boxed dialog banners.
 - **Don't** use gradients in `#aeon-scrubber-dock`, emoji, native prompts or UI icons outside [icons.ts](apps/desktop/src/icons.ts), including `lucide-react`.

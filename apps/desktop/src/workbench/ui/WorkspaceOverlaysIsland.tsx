@@ -33,7 +33,6 @@ function EmptyWorkspaceOverlayIsland() {
     <div className="ks-empty-workspace-card">
       <div className="ks-empty-workspace-head">
         <span className="ks-empty-workspace-badge">
-          <i className="ks-empty-workspace-dot" />
           <span data-i18n="emptyWorkspace.badge">{t("emptyWorkspace.badge")}</span>
         </span>
       </div>

@@ -777,10 +777,10 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                 ? item.reasons
                     .map(
                       (r) =>
-                        `<div class="ks-plugin-reason-row"><span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="${item.level}"></span><span>${escapePluginHtml(r)}</span></div>`,
+                        `<div class="ks-plugin-reason-row"><span>${escapePluginHtml(r)}</span></div>`,
                     )
                     .join("")
-                : `<div class="ks-plugin-reason-row"><span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="healthy"></span><span>${
+                : `<div class="ks-plugin-reason-row"><span>${
                     lang === "zh"
                       ? "该节点结构健康，证据链完整。"
                       : "Node is structurally healthy."
@@ -859,7 +859,6 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
                 <div class="ks-plugin-rank-top">
                   <span class="ks-plugin-rank-id">
                     <span class="ks-plugin-rank-chevron"><svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
-                    <span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="${item.level}"></span>
                     <span>#${escapePluginHtml(item.cleanId)}</span>
                     <span class="${showStatus ? "ks-status-chip" : "ks-plugin-rank-layer-tag"}" data-size="compact" data-tone="${escapePluginHtml(item.node.status)}">${escapePluginHtml(statusLabel)}</span>
                   </span>

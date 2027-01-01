@@ -1,4 +1,3 @@
-import { cn } from "cn";
 import { useState } from "react";
 import { useStore } from "zustand";
 import { Button } from "#components/ui/button";
@@ -14,12 +13,6 @@ import { dialogStore } from "../core/dialogStore.ts";
 import { t } from "../core/i18n.ts";
 import { closeActionConfirmModal, confirmActionConfirmModal } from "../core/modals.ts";
 import { useHudStore } from "./useHudStore.ts";
-
-const TONE_DOT_CLASS = {
-  danger: "bg-[#f43f5e]",
-  warning: "bg-[#f59e0b]",
-  valid: "bg-[#45bf82]",
-} as const;
 
 export function ActionConfirmDialog() {
   const state = useStore(dialogStore, (s) => s.actionConfirm);
@@ -71,21 +64,14 @@ export function ActionConfirmDialog() {
             id="action-confirm-modal-target"
             className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/60 px-3 py-2.5"
           >
-            <div className="flex items-center gap-2">
+            {hasBadge ? (
               <span
-                id="action-confirm-modal-dot"
-                data-slot="badge-dot"
-                className={cn("size-[5px] shrink-0 rounded-full", TONE_DOT_CLASS[state.tone])}
-              />
-              {hasBadge ? (
-                <span
-                  id="action-confirm-modal-badge"
-                  className="truncate font-mono text-xs text-foreground"
-                >
-                  {state.targetBadge}
-                </span>
-              ) : null}
-            </div>
+                id="action-confirm-modal-badge"
+                className="truncate font-mono text-xs text-foreground"
+              >
+                {state.targetBadge}
+              </span>
+            ) : null}
             {hasDetail ? (
               <div
                 id="action-confirm-modal-detail"

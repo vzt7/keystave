@@ -269,6 +269,7 @@ export function AgentMenusIsland({
                         className={itemClasses}
                         role="menuitem"
                         tabIndex={0}
+                        aria-current={item.active ? "true" : undefined}
                         data-conv-id={item.id}
                         data-conv-busy={item.busy ? "true" : "false"}
                         data-conv-confirm={item.needsConfirm ? "true" : "false"}
@@ -299,7 +300,6 @@ export function AgentMenusIsland({
                           }
                         }}
                       >
-                        <span className="ap-conv-dot" aria-hidden="true" />
                         <span className="ap-conv-title">{item.label}</span>
                         <span className="ap-conv-time">{statusLabel}</span>
                         <button

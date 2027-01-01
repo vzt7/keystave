@@ -40,11 +40,14 @@ describe("CanvasHelpPopoverIsland", () => {
 
     expect(pop.querySelectorAll("[data-legend-class]").length).toBe(8);
     for (const item of CANVAS_LEGEND_CLASS_ITEMS) {
-      const dot = pop.querySelector<HTMLElement>(`[data-legend-class="${item.cls}"]`);
-      expect(dot).not.toBeNull();
+      const icon = pop.querySelector<HTMLElement>(`[data-legend-class="${item.cls}"]`);
+      expect(icon?.querySelector("svg")).toBeTruthy();
+      expect(icon?.getAttribute("aria-hidden")).toBe("true");
       expect(item.color.toUpperCase()).toBe(NODE_CLASS_COLORS[item.cls]);
     }
 
+    expect(pop.querySelectorAll("[data-legend-status] svg")).toHaveLength(3);
+    expect(pop.querySelector(".legend-dot")).toBeNull();
     expect(pop.querySelector('[data-legend-status="stale"]')).not.toBeNull();
     expect(pop.querySelector('[data-legend-status="falsified"]')).not.toBeNull();
     expect(pop.querySelector('[data-legend-status="what-if"]')).not.toBeNull();

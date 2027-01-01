@@ -391,25 +391,9 @@
     min-width: 0;
     flex: 1 1 auto;
   }
-  .ks-scope-doc-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--text-faint);
-    flex-shrink: 0;
-    transition: background 0.14s ease, transform 0.14s ease;
-  }
-  .ks-scope-doc-dot.is-principle {
-    background: #a855f7;
-  }
-  .ks-scope-doc-item[data-current-doc="true"]:not(.active) .ks-scope-doc-dot {
-    background: rgba(243, 184, 159, 0.85);
-  }
-  .ks-scope-doc-item.active .ks-scope-doc-dot {
-    background: #10B981;
-  }
-  .ks-scope-doc-item:hover .ks-scope-doc-dot {
-    transform: scale(1.15);
+  .ks-scope-doc-item[data-current-doc="true"]:not(.active) .ks-scope-doc-title {
+    color: var(--text-primary);
+    font-weight: 600;
   }
   .ks-scope-doc-title {
     min-width: 0;
@@ -509,20 +493,6 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
-  }
-  .ks-droplist-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--text-faint);
-    flex-shrink: 0;
-    transition: background 0.16s ease, transform 0.16s ease;
-  }
-  .ks-droplist-item:hover .ks-droplist-dot {
-    transform: scale(1.15);
-  }
-  .ks-droplist-item.active .ks-droplist-dot {
-    background: #10B981;
   }
   .ks-droplist-tag {
     font-family: var(--font-mono);

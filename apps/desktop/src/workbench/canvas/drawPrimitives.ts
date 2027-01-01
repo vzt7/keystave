@@ -200,13 +200,7 @@ export const NODE_CLASS_COLORS: Readonly<Record<NodeClass, string>> = {
   unclassified: SEMANTIC_HUE_FAMILIES.neutral,
 };
 
-/**
- * 2D badge / legend dot geometry that separates classes sharing a hue family:
- * - `solid`: filled circle (`evidence`, `claim`, `decision`, `principle`)
- * - `bullseye`: outer ring + center core dot (`outcome`, `goal`)
- * - `ring_dot`: hollow ring + subtle inner dot (`question`)
- * - `hollow`: crisp 1.35px stroke ring (`option`, `unclassified`)
- */
+/** Legacy public shape identifiers. Canvas labels now use the class name and color. */
 export type NodeClassBadgeStyle = "solid" | "bullseye" | "ring_dot" | "hollow";
 
 export function resolveNodeClassBadgeStyle(cls: NodeClass | string | null | undefined): NodeClassBadgeStyle {

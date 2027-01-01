@@ -260,8 +260,10 @@ test("SettingsDialog opens into #ks-react-portal, switches all 5 tabs, updates w
   expect(modal?.getAttribute("data-active-settings-tab")).toBe("plugins");
   expect(document.getElementById("settings-plugins-section")?.hidden).toBe(false);
 
-  // Switch to About tab and verify updater + onboarding + update indicator dot live there
-  expect(document.getElementById("settings-about-update-dot")).toBeNull();
+  // About exposes the same localized status as the updater, including before the tab opens.
+  const aboutTab = document.querySelector('[data-settings-tab="about"]')!;
+  expect(aboutTab.hasAttribute("aria-describedby")).toBe(false);
+  expect(document.getElementById("settings-about-update")).toBeNull();
   act(() => {
     appUpdateStore.getState().setState({
       ...appUpdateStore.getState().state,
@@ -269,7 +271,7 @@ test("SettingsDialog opens into #ks-react-portal, switches all 5 tabs, updates w
       targetVersion: "0.2.0",
     });
   });
-  expect(document.getElementById("settings-about-update-dot")?.getAttribute("data-update-tone")).toBe(
+  expect(document.getElementById("settings-about-update")?.getAttribute("data-update-state")).toBe(
     "available",
   );
   act(() => {
@@ -279,11 +281,14 @@ test("SettingsDialog opens into #ks-react-portal, switches all 5 tabs, updates w
       targetVersion: "0.2.0",
     });
   });
-  expect(document.getElementById("settings-about-update-dot")?.getAttribute("data-update-tone")).toBe(
+  expect(document.getElementById("settings-about-update")?.getAttribute("data-update-state")).toBe(
     "installed",
   );
 
-  fireEvent.click(document.querySelector('[data-settings-tab="about"]')!);
+  const statusId = aboutTab.getAttribute("aria-describedby");
+  expect(statusId).toBe("settings-update-status-text");
+  expect(document.getElementById(statusId!)?.textContent).toContain("更新已就绪");
+  fireEvent.click(aboutTab);
   expect(modal?.getAttribute("data-active-settings-tab")).toBe("about");
   const aboutPane = document.getElementById("settings-about-pane");
   expect(aboutPane?.hidden).toBe(false);

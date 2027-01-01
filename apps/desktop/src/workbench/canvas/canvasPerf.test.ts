@@ -292,7 +292,7 @@ describe("Canvas performance profiler & scenarios (T0.2 / T0.3)", () => {
     markFramePhase("prepare", 12);
     endFrame(20);
     const html = formatPerfHudReportHtml(getFrameProfilerReport());
-    assert.ok(html.includes('data-slot="badge-dot"'));
+    assert.ok(!html.includes('data-slot="badge-dot"'));
     assert.ok(html.includes("CANVAS PERF"));
     assert.ok(!html.includes("border-left"));
     setFrameProfilerEnabled(false);
@@ -1006,6 +1006,7 @@ describe("Viewport culling & LOD tiers (T1.2 / T1.3)", () => {
     wb.zoom = 1.5;
 
     let arcCalls = 0;
+    let drawnBodies = 0;
     const mockCtx = {
       canvas: { width: 800, height: 600 },
       save() {},
@@ -1028,7 +1029,9 @@ describe("Viewport culling & LOD tiers (T1.2 / T1.3)", () => {
       clip() {},
       fill() {},
       stroke() {},
-      fillText() {},
+      fillText(text: string) {
+        if (/^Node \d+$/.test(text)) drawnBodies++;
+      },
       setLineDash() {},
       measureText(txt: string) {
         return { width: txt.length * 7 };
@@ -1045,11 +1048,8 @@ describe("Viewport culling & LOD tiers (T1.2 / T1.3)", () => {
       wb.renderedNodeHitBoxes.length > 0 && wb.renderedNodeHitBoxes.length < 25,
       `expected only visible subset of 60 nodes in hitBoxes, got ${wb.renderedNodeHitBoxes.length}`,
     );
-    // Each visible card draws at most 3 arcs (2 ports + 1 status dot); unculled 60 nodes would be >= 180
-    assert.ok(
-      arcCalls <= wb.renderedNodeHitBoxes.length * 4 + 10,
-      `expected arc calls bounded by visible nodes, got ${arcCalls}`,
-    );
+    assert.equal(arcCalls, 0, "resting cards render category labels without decorative circles");
+    assert.equal(drawnBodies, wb.renderedNodeHitBoxes.length, "only visible cards draw their previews");
 
     setHeadlessTestSnapshot(null);
     resetSceneStaticCache();
@@ -2899,7 +2899,7 @@ describe("3D captions through the atlas (T2.5)", () => {
     try {
       const overlayCtx = makeMock2D();
       render3DIsometricSandboxScene(overlayCtx, frame, 1.0, 1280, 800, null, null);
-      // 1 unified affine `glyphPass` batch for territory captions/dots/pills + 2 batches (`cardPass` + `glyphPass`) for node rest pills
+      // 1 unified affine `glyphPass` batch for territory captions and pills + 2 batches (`cardPass` + `glyphPass`) for node rest pills
       assert.ok(instancedCalls >= 3, `expected >= 3 instanced calls in 3D GL mode, got ${instancedCalls}`);
       // Overlay Canvas 2D should not call fillText for 3D territory captions or rest node caption pills
       assert.equal(overlayCtx.getFillTexts(), 0);
@@ -3017,15 +3017,13 @@ describe("3D captions through the atlas (T2.5)", () => {
         layout,
       );
 
-      // Zero axis-aligned boxes enqueued into `sharedCanvasCardPass2D` for tilted 2.5D hover pills or dots
+      // Zero axis-aligned boxes enqueued into `sharedCanvasCardPass2D` for tilted 2.5D hover pills
       assert.equal(sharedCanvasCardPass2D.getQueuedCount(), 0);
-      assert.equal(sharedCanvasGlyphPass.getQueuedCount(), 3);
+      assert.equal(sharedCanvasGlyphPass.getQueuedCount(), 2);
 
       const pillInst = sharedCanvasGlyphPass.readQueuedInstance(0)!;
-      const dotInst = sharedCanvasGlyphPass.readQueuedInstance(1)!;
-      const glyphInst = sharedCanvasGlyphPass.readQueuedInstance(2)!;
+      const glyphInst = sharedCanvasGlyphPass.readQueuedInstance(1)!;
       assert.equal(pillInst.mode, 4.0, "hover pill must use mode 4.0 affine SDF rounded rect");
-      assert.equal(dotInst.mode, 4.0, "status dot must use mode 4.0 affine ellipse");
       assert.equal(glyphInst.mode, 0.0);
 
       const expectedAngleX = Math.atan2(layout.ty, layout.tx);
@@ -3039,8 +3037,8 @@ describe("3D captions through the atlas (T2.5)", () => {
         "hover pill Y-axis shear must match slab caption basis",
       );
       assert.ok(
-        Math.abs(Math.atan2(dotInst.axisXy, dotInst.axisXx) - expectedAngleX) < 1e-5,
-        "dot X-axis tilt must match slab caption basis",
+        Math.abs(Math.atan2(glyphInst.axisXy, glyphInst.axisXx) - expectedAngleX) < 1e-5,
+        "label X-axis tilt must match slab caption basis",
       );
       assert.ok(pillInst.fillAlpha > 0 && pillInst.borderAlpha > 0);
 
@@ -3069,7 +3067,8 @@ describe("3D captions through the atlas (T2.5)", () => {
         "whatif-lane-3d::case-tilt::what-if/test-lane",
       );
       assert.equal(sharedCanvasCardPass2D.getQueuedCount(), 0);
-      assert.equal(sharedCanvasGlyphPass.getQueuedCount(), 3);
+      assert.equal(sharedCanvasGlyphPass.getQueuedCount(), 2);
+      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(1)!.mode, 0.0);
       const lanePill = sharedCanvasGlyphPass.readQueuedInstance(0)!;
       assert.equal(lanePill.mode, 4.0);
       assert.ok(
@@ -3339,17 +3338,16 @@ describe("3D captions through the atlas (T2.5)", () => {
         false,
         volLayout,
       );
-      // Stemless volumetric plaque enqueues: frosted plaque (4.0) + dot (4.0) + tier badge pill (4.0) + tier text (0.0) + title/count text (0.0)
+      // Stemless volumetric plaque enqueues: frosted plaque (4.0) + tier badge pill (4.0) + tier text (0.0) + title/count text (0.0)
       assert.equal(sharedCanvasCardPass2D.getQueuedCount(), 0);
-      assert.equal(sharedCanvasGlyphPass.getQueuedCount(), 5);
+      assert.equal(sharedCanvasGlyphPass.getQueuedCount(), 4);
       const plaqueInst = sharedCanvasGlyphPass.readQueuedInstance(0)!;
       assert.equal(plaqueInst.mode, 4.0);
       assert.ok(plaqueInst.fillAlpha > 0.4, "volumetric plaque should have translucent frosted fill at rest");
       assert.ok(plaqueInst.borderAlpha > 0.05, "volumetric plaque should have 1px hairline border at rest");
       assert.equal(sharedCanvasGlyphPass.readQueuedInstance(1)!.mode, 4.0);
-      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(2)!.mode, 4.0);
+      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(2)!.mode, 0.0);
       assert.equal(sharedCanvasGlyphPass.readQueuedInstance(3)!.mode, 0.0);
-      assert.equal(sharedCanvasGlyphPass.readQueuedInstance(4)!.mode, 0.0);
     } finally {
       sharedCanvasCardPass2D.clearQueue();
       sharedCanvasGlyphPass.clearQueue();

@@ -201,15 +201,9 @@
 #organizer-status-host { display: flex; flex: none; }
 #top-organizer-status:focus-visible { outline: 1px solid var(--text-secondary); }
 #top-organizer-status:disabled { cursor: default; background: transparent; color: var(--text-muted); }
-#top-organizer-status::before {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  z-index: 1;
-  box-shadow: 0 0 0 1px var(--bg-app);
+#top-organizer-status:enabled:not([data-tone=""], [data-progress][data-tone="info"]) {
+  color: color-mix(in srgb, var(--status-chip-accent) 75%, var(--text-primary));
 }
-#top-organizer-status[data-tone=""]::before,
-#top-organizer-status[data-progress][data-tone="info"]::before { display: none; }
 #top-organizer-status .ks-organizer-ring {
   position: absolute;
   width: 28px;
@@ -359,6 +353,8 @@
 .ks-org-dialog .ks-org-warning, #organizer-review { color: var(--status-stale); }
 .ks-org-dialog .ks-org-row > small { flex: none; }
 .ks-org-dialog .ks-org-status h3 { font-size: var(--fs-base); }
+.ks-org-status[data-tone="warning"] h3 { color: var(--status-stale); }
+.ks-org-status[data-tone="danger"] h3 { color: var(--status-falsified); }
 .ks-org-scope, .ks-org-matching {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -378,19 +374,6 @@
 .ks-org-requirement > :first-child { flex: none; }
 .ks-org-matching .ks-embedding-actions { margin-left: auto; }
 .ks-org-matching .ks-embedding-copy, .ks-org-scope > small { text-wrap: pretty; }
-.ks-org-status h3::before {
-  content: "";
-  display: inline-block;
-  vertical-align: middle;
-  margin-right: 9px;
-  height: 5px;
-  width: 5px;
-  border-radius: 50%;
-  background: var(--status-active);
-}
-.ks-org-status[data-tone="warning"] h3::before { background: var(--status-stale); }
-.ks-org-status[data-tone="info"] h3::before { background: var(--status-info); }
-.ks-org-status[data-tone="danger"] h3::before { background: var(--status-falsified); }
 .ks-org-preview > .ks-org-row { margin-bottom: 6px; }
 .ks-org-preview h3 { color: var(--text-secondary); }
 .ks-org-source, .ks-org-list button {

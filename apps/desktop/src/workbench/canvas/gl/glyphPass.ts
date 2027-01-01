@@ -552,7 +552,7 @@ export class CanvasGlGlyphPass {
   /**
    * Enqueues a procedural affine SDF rounded rectangle (`mode = 4.0`) in local plane units
    * `(localW, localH)` mapped through `(originX, originY, tx, ty, bx, by)`.
-   * Used for tilted 2.5D territory/swimlane hover pills, foreshortened dots, and 3D volumetric header plaques.
+   * Used for tilted 2.5D territory/swimlane hover pills and 3D volumetric header plaques.
    */
   public enqueueAffineRoundedRect(params: {
     originX: number;
@@ -625,45 +625,6 @@ export class CanvasGlGlyphPass {
     data[off + 18] = borderRgba[2];
     data[off + 19] = borderRgba[3];
     this.instanceCount = idx + 1;
-  }
-
-  /**
-   * Enqueues a foreshortened planar circle/dot (`mode = 4.0`, `radius = r`) centered at
-   * `(localCx, localCy)` in the caption's affine plane `(originX, originY, tx, ty, bx, by)`.
-   */
-  public enqueueAffineEllipse(params: {
-    originX: number;
-    originY: number;
-    tx: number;
-    ty: number;
-    bx: number;
-    by: number;
-    localCx: number;
-    localCy: number;
-    r: number;
-    fillColor?: string;
-    borderColor?: string;
-    borderWidth?: number;
-    alpha?: number;
-  }): void {
-    const r = Math.max(0.25, params.r);
-    const lx = params.localCx - r;
-    const ly = params.localCy - r;
-    this.enqueueAffineRoundedRect({
-      originX: params.originX + params.tx * lx + params.bx * ly,
-      originY: params.originY + params.ty * lx + params.by * ly,
-      tx: params.tx,
-      ty: params.ty,
-      bx: params.bx,
-      by: params.by,
-      localW: r * 2,
-      localH: r * 2,
-      radius: r,
-      fillColor: params.fillColor,
-      borderColor: params.borderColor,
-      borderWidth: params.borderWidth,
-      alpha: params.alpha,
-    });
   }
 
   /** Read-only snapshot of a queued instance's affine geometry and mode (used by unit tests). */

@@ -350,11 +350,16 @@ test("WhatIfDockIsland renders compare-all metrics strip and clones branches cle
   applySnap(compareSnap);
   render(<WhatIfDockIsland />);
 
-  // Click compare-all button
-  fireEvent.click(document.getElementById("whatif-show-all-toggle-btn")!);
+  // The selected mode stays available to readers when the visual cue changes.
+  const main = document.getElementById("whatif-main-branch-btn")!;
+  const compare = document.getElementById("whatif-show-all-toggle-btn")!;
+  expect(main.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(compare);
   await waitFor(() => {
     expect(document.querySelector('[data-whatif-compare-metrics="what-if/escrow"]')).not.toBeNull();
   });
+  expect(main.getAttribute("aria-pressed")).toBe("false");
+  expect(compare.getAttribute("aria-pressed")).toBe("true");
   const metricsRow = document.querySelector<HTMLElement>(
     '[data-whatif-compare-metrics="what-if/escrow"]',
   )!;

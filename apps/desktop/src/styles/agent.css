@@ -1,7 +1,7 @@
   #agent-panel-view { container: agent-panel / inline-size; }
 
   /* Same palette and rules as the settings / new-project dialogs: one border per card,
-     wells without borders, status as dot + text, lists divided by hairlines. */
+     wells without borders, short status labels, lists divided by hairlines. */
 
   /* ── Context chips (#agent-context-bar) — first row of the composer box, hidden when empty ──
      Chips sit where `@` adds them. Pinned (`@`) chips are solid and bright; chips that follow
@@ -235,23 +235,6 @@
     align-items: center;
     gap: 5px;
     white-space: nowrap;
-  }
-  .ap-empty-stats > span::before {
-    content: "";
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #5c5c68;
-    flex-shrink: 0;
-  }
-  .ap-empty-stats > span.st-active::before {
-    background: #10b981;
-  }
-  .ap-empty-stats > span.st-stale::before {
-    background: #f59e0b;
-  }
-  .ap-empty-stats > span.st-falsified::before {
-    background: #f43f5e;
   }
   .ap-empty-stats b {
     font-family: var(--font-mono);
@@ -704,25 +687,11 @@
     border-color: #24242f;
     opacity: 0.78;
   }
-  .ap-ref.ref-node::before {
-    content: "";
-    width: 4.5px;
-    height: 4.5px;
-    border-radius: 50%;
-    background: #9696a3;
-    flex-shrink: 0;
+  .ap-ref.ref-node.st-stale > svg {
+    color: var(--status-stale);
   }
-  .ap-ref.ref-node.is-missing::before {
-    background: #626270;
-  }
-  .ap-ref.ref-node.st-active::before {
-    background: #10b981;
-  }
-  .ap-ref.ref-node.st-stale::before {
-    background: #f59e0b;
-  }
-  .ap-ref.ref-node.st-falsified::before {
-    background: #f43f5e;
+  .ap-ref.ref-node.st-falsified > svg {
+    color: var(--status-falsified);
   }
   .ap-ref.ref-date > svg {
     color: #eab308;
@@ -1059,10 +1028,6 @@
     max-height: min(var(--available-height, 100vh), 100vh - 24px);
     overflow-y: auto;
   }
-  #agent-quick-confirm-popover[data-confirm-tone="write"] .source-extract-confirm-dot {
-    background: #10b981;
-  }
-
   /* ── Composer & Slash / Mention Popover (.ap-composer) ── */
   /* No top padding: the fade above sits right on the input box, not 12px over it. */
   .ap-composer {
@@ -1863,18 +1828,6 @@
     color: inherit;
     flex-shrink: 0;
   }
-  .ap-launchpad-live-dot,
-  .ap-launchpad-status-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    background: #5c5c68;
-  }
-  .ap-launchpad-live-dot,
-  .ap-launchpad-status-dot.is-live {
-    background: #10b981;
-  }
   .ap-launchpad-panels {
     display: flex;
     flex-direction: column;
@@ -1904,19 +1857,14 @@
     flex-wrap: wrap;
   }
   .ap-launchpad-tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: #70707c;
-    font-size: 12.5px;
-    font-family: var(--font-mono);
-    flex-shrink: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
   }
   .ap-launchpad-tag.is-connected {
-    color: #d4d4df;
+    color: var(--text-primary);
+    font-weight: var(--weight-medium);
   }
   .ap-launchpad-card-desc {
     margin: 0;
@@ -1938,10 +1886,8 @@
     color: #d4d4df;
   }
   .ap-launchpad-local-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
     min-width: 0;
+    overflow-wrap: anywhere;
   }
   .ap-launchpad-local-banner[hidden] {
     display: none;
@@ -2538,12 +2484,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .ap-bb-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
   .ap-bb-name {
     font-size: 12px;
     font-weight: 600;
@@ -2678,22 +2618,19 @@
   .ap-conv-chevron {
     opacity: 0.7;
   }
-  .ap-conv-switcher[data-bg-busy="true"]::after,
-  .ap-conv-switcher[data-bg-confirm="true"]::after {
-    content: "";
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    background: #10b981;
-    animation: apConvPulse 1.4s ease-in-out infinite;
+  .ap-conv-activity {
+    flex: none;
+    max-width: 50%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
   }
-  .ap-conv-switcher[data-bg-confirm="true"]::after {
-    background: #f59e0b;
-  }
-  @keyframes apConvPulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.35; }
+  .ap-conv-switcher[data-bg-confirm="true"] .ap-conv-activity {
+    color: var(--status-stale);
+    font-weight: var(--weight-semibold);
   }
 
   /* Agent conversation menu (`#agent-conversation-menu`): body-level, fixed under its drawer-head trigger. */
@@ -2833,30 +2770,11 @@
     border-color: var(--border-active-wash);
     color: #f4f4f8;
   }
-  .ap-conv-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #3a3a46;
-    flex-shrink: 0;
-    transition: background-color var(--dur-interactive) ease;
-  }
-  .ap-conv-item.active .ap-conv-dot {
-    background: #10b981;
-  }
-  .ap-conv-item.is-busy .ap-conv-dot {
-    background: #10b981;
-    animation: apConvPulse 1.4s ease-in-out infinite;
-  }
-  .ap-conv-item.is-confirm .ap-conv-dot {
-    background: #f59e0b;
-    animation: apConvPulse 1.2s ease-in-out infinite;
-  }
   .ap-conv-item.is-busy .ap-conv-time {
-    color: #10b981;
+    color: var(--text-secondary);
   }
   .ap-conv-item.is-confirm .ap-conv-time {
-    color: #f59e0b;
+    color: var(--status-stale);
   }
   .ap-conv-title {
     flex: 1;
@@ -2910,12 +2828,6 @@
   @media (prefers-reduced-motion: reduce) {
     #agent-composer-input {
       transition: none;
-    }
-    #agent-conversations-btn[data-bg-busy="true"]::after,
-    #agent-conversations-btn[data-bg-confirm="true"]::after,
-    #agent-conversation-menu .ap-conv-item.is-busy .ap-conv-dot,
-    #agent-conversation-menu .ap-conv-item.is-confirm .ap-conv-dot {
-      animation: none;
     }
   }
   .ap-mode-draft-card {

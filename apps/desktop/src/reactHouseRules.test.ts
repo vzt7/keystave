@@ -31,6 +31,43 @@ test("dynamic UI copy uses no middle-dot separators (AGENTS.md §1.26)", () => {
   assert.deepEqual(offenders, []);
 });
 
+test("labels have no decorative status dots (AGENTS.md §1.18)", () => {
+  // Icon-only notification badges and graphic controls have no accompanying label.
+  const standalone = new Set([
+    "ribbon-entity-filter-dot", "ribbon-mutations-unread-dot", "ribbon-update-dot",
+    "tl-more-active-dot", "ks-avatar-tile-auto-dot",
+  ]);
+  const offenders: string[] = [];
+  const sources = [path.join(APP_DIR, "index.html"), ...listFiles(SRC_DIR, ".ts"), ...listFiles(SRC_DIR, ".tsx")];
+  for (const file of sources) {
+    if (/\.test\.tsx?$/.test(file)) continue;
+    const text = readFileSync(file, "utf8");
+    for (const [, name] of text.matchAll(/\b([\w-]+-dot)\b(?!-)/g)) {
+      if (!standalone.has(name)) offenders.push(relToApp(file) + " " + name);
+    }
+    for (const line of text.split("\n")) {
+      if (/^\s*(?:\*|\/\/)/.test(line)) continue;
+      if (/\brounded-full\b/.test(line) && /\bsize-(?:1(?:\.5)?\b|\[[3-7](?:\.5)?px\])/.test(line)) {
+        offenders.push(relToApp(file) + " " + line.trim());
+      }
+      if (/[●•∙]\s+\S|(?:class(?:Name)?|data-slot)=["']dot["']/.test(line)) {
+        offenders.push(relToApp(file) + " " + line.trim());
+      }
+    }
+  }
+  for (const file of listFiles(SRC_DIR, ".css")) {
+    const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!/::(?:before|after)/.test(selector) || /(?:-radio|type="radio")/.test(selector)) continue;
+      if (/border-radius:\s*(?:50%|100%|99+px)/.test(body) &&
+          /(?:width|inline-size|height|block-size):\s*[2-9](?:\.\d+)?px/.test(body)) {
+        offenders.push(relToApp(file) + " " + selector.trim());
+      }
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
 test("generated shadcn/ui components follow the house rules (§4.8)", () => {
   const rules: Array<[string, RegExp]> = [
     ["left-edge border", /(?:^|[\s"'`])(?:[\w-]+:)*border-(?:l|s)(?:-[^\s"'`]*)?(?=[\s"'`])/m],

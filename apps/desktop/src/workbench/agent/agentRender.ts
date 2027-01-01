@@ -407,7 +407,13 @@ function renderNodeRefButton(rawId: string): string {
     includeContent: true,
     includePurpose: true,
   });
-  return `<button type="button" class="ap-ref ref-node${st}" data-ref-node="${escapeHtml(cleanId)}" title="${escapeHtml(tip)}" data-ks-tooltip="${escapeHtml(tip)}" data-ks-tooltip-mode="always"><span class="ap-ref-text">${escapeHtml(label)}</span></button>`;
+  const warning = node?.status === "stale"
+    ? { label: t("ov.stale"), icon: Icons.alertTriangle }
+    : node?.status === "falsified"
+      ? { label: t("ov.falsified"), icon: Icons.octagonAlert }
+      : null;
+  const status = warning ? ` aria-description="${escapeHtml(warning.label)}"` : "";
+  return `<button type="button" class="ap-ref ref-node${st}" data-ref-node="${escapeHtml(cleanId)}" title="${escapeHtml(tip)}" data-ks-tooltip="${escapeHtml(tip)}" data-ks-tooltip-mode="always"${status}>${warning?.icon ?? ""}<span class="ap-ref-text">${escapeHtml(label)}</span></button>`;
 }
 
 function linkifyAgentRefsSegment(segment: string): string {
@@ -871,9 +877,15 @@ export function renderAgentConversationBar() {
   titleEl.textContent = title;
   const btn = titleEl.closest("button");
   if (btn) {
-    const suffix =
-      bgBusyCount > 0 ? ` (${tf("agent.backgroundRunning", { n: bgBusyCount })})` : "";
-    btn.setAttribute("title", `${t("agent.conversations")}: ${title}${suffix}`);
+    const background = bgBusyCount > 0 ? tf("agent.backgroundRunning", { n: bgBusyCount }) : "";
+    const approval = bgConfirmCount > 0 ? t("agent.conversationNeedsConfirm") : "";
+    const activity = document.getElementById("agent-conversation-activity");
+    if (activity) {
+      activity.textContent = approval || background;
+      activity.hidden = !approval && !background;
+    }
+    const detail = [approval, background].filter(Boolean).join(" ");
+    btn.setAttribute("title", `${t("agent.conversations")}: ${title}${detail ? ` (${detail})` : ""}`);
     btn.setAttribute("data-bg-busy", bgBusyCount > 0 ? "true" : "false");
     btn.setAttribute("data-bg-confirm", bgConfirmCount > 0 ? "true" : "false");
   }

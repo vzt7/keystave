@@ -47,10 +47,10 @@ function designTokens(directory) {
   const colors = Object.fromEntries(palette.map(name => [name, token(name)]));
   colors["on-primary"] = token("primary-foreground");
   colors["on-secondary"] = token("secondary-foreground");
-  const dots = {};
+  const labels = {};
   for (const name of ["tier-case", "tier-principle", "tier-source", "status-active", "status-stale", "status-falsified"]) {
     colors[name] = token(name);
-    dots[`dot-${name}`] = { backgroundColor: `{colors.${name}}` };
+    labels[`label-${name}`] = { textColor: `{colors.${name}}` };
   }
 
   function typography(font, size, properties = {}) {
@@ -145,8 +145,8 @@ function designTokens(directory) {
         backgroundColor: token("surface-user-message"), textColor: token("text-user-message"),
         typography: "{typography.user-message}", rounded: "{rounded.bubble}",
       },
+      ...labels,
       "assistant-reply": { textColor: token("text-assistant-reply"), typography: "{typography.assistant-reply}" },
-      ...dots,
     },
   };
 }

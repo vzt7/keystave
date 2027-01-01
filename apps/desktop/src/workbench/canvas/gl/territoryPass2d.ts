@@ -270,7 +270,7 @@ export function enqueueTerritoryGl2D(
       measureCtx.font = TERR_FONT_TICK;
       const fittedTick = truncateTextToWidth(measureCtx, band.label, tickLabelMaxW);
       const tickTextW = measureCtx.measureText(fittedTick).width;
-      const pillW = Math.min(bw - 8, Math.ceil(tickTextW + 18));
+      const pillW = Math.min(bw - 8, Math.ceil(tickTextW + 12));
       const pillH = 15;
       const pillX = Math.max(band.minX + 4, band.maxX - pillW - 5);
       const pillY = Math.max(bandTopY + 4, bandBottomY - pillH - 4);
@@ -284,13 +284,6 @@ export function enqueueTerritoryGl2D(
         fillColor: band.isUndated ? "rgba(148, 163, 184, 0.08)" : hexToRgba(accentHex, 0.11),
         alpha: bandAlpha,
       });
-      sharedCanvasTerritoryPass2D.enqueueCircle({
-        cx: pillX + 6,
-        cy: pillY + 7.5,
-        r: 2.2,
-        fillColor: band.isUndated ? "#71717A" : accentHex,
-        alpha: bandAlpha,
-      });
       const tickLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
         text: fittedTick,
         font: TERR_FONT_TICK,
@@ -300,7 +293,7 @@ export function enqueueTerritoryGl2D(
         bucket,
       });
       sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
-        x: pillX + 11.5 - 1,
+        x: pillX + 6 - 1,
         y: pillY + 10.8 - 9.5,
         w: tickLookup.logicalW,
         h: tickLookup.logicalH,
@@ -357,7 +350,7 @@ export function enqueueTerritoryGl2D(
 
     const laneBadgeLabel = "WHAT-IF";
     measureCtx.font = TERR_FONT_BADGE;
-    const laneBadgeW = measureCtx.measureText(laneBadgeLabel).width + 19;
+    const laneBadgeW = measureCtx.measureText(laneBadgeLabel).width + 12;
     sharedCanvasTerritoryPass2D.enqueueBox({
       wx: laneHdrX + 4,
       wy: laneHdrY + 4,
@@ -371,13 +364,6 @@ export function enqueueTerritoryGl2D(
           : wiToken.badgeBg,
       alpha: laneAlpha,
     });
-    sharedCanvasTerritoryPass2D.enqueueCircle({
-      cx: laneHdrX + 10.5,
-      cy: laneHdrY + 12,
-      r: 2.2,
-      fillColor: isOtherDoc ? "#64748B" : wiToken.accentHex,
-      alpha: laneAlpha,
-    });
     const laneBadgeLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
       text: laneBadgeLabel,
       font: TERR_FONT_BADGE,
@@ -387,7 +373,7 @@ export function enqueueTerritoryGl2D(
       bucket,
     });
     sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
-      x: laneHdrX + 16.5 - 1,
+      x: laneHdrX + 10 - 1,
       y: laneHdrY + 15 - 9.5,
       w: laneBadgeLookup.logicalW,
       h: laneBadgeLookup.logicalH,

@@ -1,5 +1,6 @@
 // React Island for `#canvas-help-popover` (semantic node legend, edge grammar, canvas controls & shortcuts).
-import { type CSSProperties, useRef, useState } from "react";
+import { Icon } from "#components/icon";
+import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSlidingTabIndicator } from "#hooks/useSlidingTabIndicator";
 import {
@@ -8,32 +9,11 @@ import {
   CANVAS_LEGEND_CLASS_ITEMS,
   CANVAS_LEGEND_EDGE_SPECS,
   CANVAS_LEGEND_STATUS_COLORS,
-  type LegendClassEntry,
 } from "../canvas/canvasLegendModel.ts";
 import { t } from "../core/i18n.ts";
 import { useHudStore } from "./useHudStore.ts";
 
 export type CanvasHelpTabId = "legend" | "controls";
-
-function dotClassName(variant: LegendClassEntry["dotVariant"]): string {
-  switch (variant) {
-    case "ring":
-      return "legend-dot legend-dot-ring";
-    case "hollow":
-      return "legend-dot legend-dot-hollow";
-    case "bullseye":
-      return "legend-dot legend-dot-bullseye";
-    default:
-      return "legend-dot";
-  }
-}
-
-function dotStyle(entry: LegendClassEntry): CSSProperties {
-  if (entry.dotVariant === "solid") {
-    return { background: entry.color };
-  }
-  return { "--legend-accent": entry.color } as CSSProperties;
-}
 
 export function CanvasHelpPopoverIsland() {
   const lang = useHudStore((s) => s.lang);
@@ -140,11 +120,7 @@ export function CanvasHelpPopoverIsland() {
           <div className="chp-legend-grid chp-legend-classes">
             {CANVAS_LEGEND_CLASS_ITEMS.map((item) => (
               <span className="chp-legend-item" key={item.cls}>
-                <i
-                  className={dotClassName(item.dotVariant)}
-                  data-legend-class={item.cls}
-                  style={dotStyle(item)}
-                />
+                <Icon name={item.icon} data-legend-class={item.cls} style={{ color: item.color }} />
                 <span data-i18n={item.labelKey}>{t(item.labelKey)}</span>
               </span>
             ))}
@@ -155,18 +131,18 @@ export function CanvasHelpPopoverIsland() {
           </div>
           <div className="chp-legend-grid">
             <span className="chp-legend-item">
-              <i
-                className="legend-dot"
+              <Icon
+                name="clock"
                 data-legend-status="stale"
-                style={{ background: CANVAS_LEGEND_STATUS_COLORS.stale }}
+                style={{ color: CANVAS_LEGEND_STATUS_COLORS.stale }}
               />
               <span data-i18n="legend.stale">{t("legend.stale")}</span>
             </span>
             <span className="chp-legend-item">
-              <i
-                className="legend-dot"
+              <Icon
+                name="chainBroken"
                 data-legend-status="falsified"
-                style={{ background: CANVAS_LEGEND_STATUS_COLORS.falsified }}
+                style={{ color: CANVAS_LEGEND_STATUS_COLORS.falsified }}
               />
               <span data-i18n="legend.falsified">{t("legend.falsified")}</span>
             </span>
@@ -175,7 +151,7 @@ export function CanvasHelpPopoverIsland() {
               data-i18n-title="legend.whatIfTip"
               title={t("legend.whatIfTip")}
             >
-              <i className="legend-dot legend-dot-whatif" data-legend-status="what-if" />
+              <Icon name="gitBranch" data-legend-status="what-if" />
               <span data-i18n="legend.whatIf">{t("legend.whatIf")}</span>
             </span>
           </div>

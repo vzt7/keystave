@@ -25,7 +25,7 @@ const PILL_LOCAL_Y = 1.5;
 const PILL_LOCAL_H = 23;
 const PILL_LOCAL_RADIUS_TERR = 6;
 const PILL_LOCAL_RADIUS_LANE = 5.5;
-const TIER_BADGE_LOCAL_X = 10.5;
+const CAPTION_START_X = PILL_LOCAL_X + 8;
 const TIER_BADGE_LOCAL_Y = 5.75;
 const TIER_BADGE_LOCAL_H = 14.5;
 const TIER_BADGE_LOCAL_RADIUS = 3.5;
@@ -607,15 +607,15 @@ export function computeTerritoryCaptionLayout3D(
         tierTextW: tierBadgeLabel.length * 5.5, badgeW: Math.max(18, badgeText.length * 6.2),
         fittedTitle: title, titleW: Math.min(maxTitleW, Math.max(24, title.length * 9)),
       };
-  const tierBadgeX = tierBadgeLabel ? TIER_BADGE_LOCAL_X : 0;
+  const tierBadgeX = tierBadgeLabel ? CAPTION_START_X : 0;
   const tierBadgeW = tierBadgeLabel ? Math.ceil(tierTextW + 9) : 0;
-  const titleStartX = tierBadgeLabel ? tierBadgeX + tierBadgeW + 6 : 13;
+  const titleStartX = tierBadgeLabel ? tierBadgeX + tierBadgeW + 6 : CAPTION_START_X;
   const pillW = isVolumetric
     ? Math.min(
         maxTitleW + tierBadgeW + badgeW + 40,
         Math.max(76, Math.ceil(titleStartX - PILL_LOCAL_X + titleW + 6 + badgeW + 8)),
       )
-    : Math.min(hdrW + 8, Math.max(64, Math.ceil(19 + titleW + badgeW + 12)));
+    : Math.min(hdrW + 8, Math.max(64, Math.ceil(CAPTION_START_X - PILL_LOCAL_X + titleW + 6 + badgeW + 8)));
   const basisSpanX = Math.max(80, Math.min(hdrW, pillW));
 
   const localMinX = -7;
@@ -809,7 +809,7 @@ export function drawMinimalTerritoryCaption3D(
     );
 
   const isPrinciple = info.kind === "principle";
-  const dotColor = isDimmed
+  const tierAccent = isDimmed
     ? "#52525B"
     : isPrinciple
       ? frame.theme.tokens["tier.principle"]
@@ -852,12 +852,12 @@ export function drawMinimalTerritoryCaption3D(
   const hoverFillOpacity = 0.72 + smoothVol * 0.20;
   const pillFillOpacity = restFillOpacity + (hoverFillOpacity - restFillOpacity) * smoothHover;
 
-  const restBorderHex = isDimmed ? "#71717A" : isPrinciple ? dotColor : "#FFFFFF";
+  const restBorderHex = isDimmed ? "#71717A" : isPrinciple ? tierAccent : "#FFFFFF";
   const restBorderOpacity =
     smoothVol * (isDimmed ? 0.16 : isPrinciple ? 0.26 + focusAlpha * 0.16 : 0.15 + focusAlpha * 0.13);
   const hoverBorderOpacity = isBeingDragged ? 0.82 : 0.56 + smoothVol * 0.16;
   const pillBorderHex =
-    smoothHover > 0.01 ? lerpHexColor(restBorderHex, dotColor, smoothHover) : restBorderHex;
+    smoothHover > 0.01 ? lerpHexColor(restBorderHex, tierAccent, smoothHover) : restBorderHex;
   const pillBorderOpacity =
     restBorderOpacity + (hoverBorderOpacity - restBorderOpacity) * smoothHover;
   const pillBorderWidth = 1.0 + smoothHover * 0.12;
@@ -873,21 +873,20 @@ export function drawMinimalTerritoryCaption3D(
   const badgeHex = isDimmed
     ? "#71717A"
     : smoothHover > 0.02
-      ? lerpHexColor("#CBD5E1", dotColor, smoothHover)
+      ? lerpHexColor("#CBD5E1", tierAccent, smoothHover)
       : "#CBD5E1";
   const badgeAlphaMul = isDimmed ? 0.65 : 0.80 + smoothHover * 0.20;
-  const dotRadius = 2.6 + smoothHover * 0.35;
 
   const showTierBadge = layout.tierBadgeW > 0 && layout.tierBadgeLabel.length > 0;
   const tierFillColor = isDimmed
     ? "rgba(148, 163, 184, 0.08)"
     : isPrinciple
-      ? hexToRgba(dotColor, 0.18 + smoothHover * 0.08)
+      ? hexToRgba(tierAccent, 0.18 + smoothHover * 0.08)
       : `rgba(255, 255, 255, ${(0.075 + smoothHover * 0.045).toFixed(3)})`;
   const tierInkHex = isDimmed
     ? "#64748B"
     : isPrinciple
-      ? dotColor
+      ? tierAccent
       : smoothHover > 0.02
         ? lerpHexColor(mutedInkBase, primaryInkBase, smoothHover)
         : mutedInkBase;
@@ -930,22 +929,7 @@ export function drawMinimalTerritoryCaption3D(
       });
     }
 
-    // 2) Foreshortened planar dot in exact caption basis
-    sharedCanvasGlyphPass.enqueueAffineEllipse({
-      originX: layout.originX,
-      originY: layout.originY,
-      tx: layout.tx,
-      ty: layout.ty,
-      bx: layout.bx,
-      by: layout.by,
-      localCx: 4,
-      localCy: 13,
-      r: dotRadius,
-      fillColor: dotColor,
-      alpha: baseAlpha,
-    });
-
-    // 3) Compact borderless `CASE` / `PRINCIPLE` tier badge inside volumetric 3D plaques
+    // 2) Compact borderless `CASE` / `PRINCIPLE` tier badge inside volumetric 3D plaques
     if (showTierBadge) {
       sharedCanvasGlyphPass.enqueueAffineRoundedRect({
         originX:
@@ -987,7 +971,7 @@ export function drawMinimalTerritoryCaption3D(
       });
     }
 
-    // 4) Affine title + node-count / cluster-aggregate badge glyphs
+    // 3) Affine title + node-count / cluster-aggregate badge glyphs
     const lookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
       text: layout.fittedTitle,
       font: CAPTION_FONT_TITLE_3D,
@@ -1044,11 +1028,6 @@ export function drawMinimalTerritoryCaption3D(
     ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
     ctx.shadowBlur = 4 * textShadowFactor;
   }
-
-  ctx.fillStyle = dotColor;
-  ctx.beginPath();
-  ctx.arc(4, 13, dotRadius, 0, Math.PI * 2);
-  ctx.fill();
 
   if (showTierBadge) {
     ctx.save();
@@ -1126,7 +1105,7 @@ export function computeSwimlaneCaptionLayout3D(
     ctx.restore();
   }
 
-  const pillW = Math.min(hdrW + 8, Math.max(64, Math.ceil(19 + titleW + badgeW + 12)));
+  const pillW = Math.min(hdrW + 8, Math.max(64, Math.ceil(CAPTION_START_X - PILL_LOCAL_X + titleW + 6 + badgeW + 8)));
   const basisSpanX = Math.max(80, Math.min(hdrW, pillW));
 
   const pOrigin = rig.projectPoint(hdrMinX, hdrMinY, 1.2);
@@ -1180,7 +1159,7 @@ export function computeSwimlaneCaptionLayout3D(
     tierBadgeLabel: "",
     tierBadgeX: 0,
     tierBadgeW: 0,
-    titleStartX: 13,
+    titleStartX: CAPTION_START_X,
     badgeText,
     extraCountBadge: "",
     badgeW,
@@ -1210,7 +1189,7 @@ export function computeSwimlaneCaptionLayout3D(
 
 /**
  * Architectural planar engraving for a 3D What-If counterfactual swimlane (`Z = 1.2`),
- * matching `drawMinimalTerritoryCaption3D` typography (`600 12px Plus Jakarta Sans` + `2.6px` accent dot +
+ * matching `drawMinimalTerritoryCaption3D` typography (`600 12px Plus Jakarta Sans` +
  * `500 10px JetBrains Mono` metadata) and tilting seamlessly with the swimlane plane (including its hover pill).
  */
 export function drawMinimalSwimlaneCaption3D(
@@ -1234,7 +1213,6 @@ export function drawMinimalSwimlaneCaption3D(
   const restAlpha = isDimmed ? 0.28 : 0.72 + focusAlpha * 0.28;
   const activeAlpha = isDimmed ? 0.28 : 1.0;
   const baseAlpha = (restAlpha + (activeAlpha - restAlpha) * smoothHover) * alphaMultiplier;
-  const dotRadius = 2.6 + smoothHover * 0.3;
   const titleHex = isDimmed
     ? "#71717A"
     : smoothHover > 0.02
@@ -1261,19 +1239,6 @@ export function drawMinimalSwimlaneCaption3D(
         alpha: baseAlpha * smoothHover,
       });
     }
-    sharedCanvasGlyphPass.enqueueAffineEllipse({
-      originX: layout.originX,
-      originY: layout.originY,
-      tx: layout.tx,
-      ty: layout.ty,
-      bx: layout.bx,
-      by: layout.by,
-      localCx: 4,
-      localCy: 13,
-      r: dotRadius,
-      fillColor: isDimmed ? "#52525B" : wiToken.accentHex,
-      alpha: baseAlpha,
-    });
     const lookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
       text: layout.fittedTitle,
       font: CAPTION_FONT_TITLE_3D,
@@ -1286,7 +1251,7 @@ export function drawMinimalSwimlaneCaption3D(
       secondaryOffsetX: 1 + 6 + layout.titleW,
       secondaryOffsetY: 11.5,
     });
-    const localX = 12;
+    const localX = layout.titleStartX - 1;
     const localY = 5;
     sharedCanvasGlyphPass.enqueueAffineGlyph({
       originX: layout.originX + layout.tx * localX + layout.bx * localY,
@@ -1326,18 +1291,13 @@ export function drawMinimalSwimlaneCaption3D(
     ctx.shadowBlur = 4 * (1 - smoothHover);
   }
 
-  ctx.fillStyle = isDimmed ? "#52525B" : wiToken.accentHex;
-  ctx.beginPath();
-  ctx.arc(4, 13, dotRadius, 0, Math.PI * 2);
-  ctx.fill();
-
   ctx.fillStyle = titleHex;
   ctx.font = CAPTION_FONT_TITLE_3D;
-  ctx.fillText(layout.fittedTitle, 13, 17);
+  ctx.fillText(layout.fittedTitle, layout.titleStartX, 17);
 
   ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.65)" : wiToken.textHex;
   ctx.font = CAPTION_FONT_BADGE_3D;
-  ctx.fillText(layout.badgeText, 19 + layout.titleW, 16.5);
+  ctx.fillText(layout.badgeText, layout.titleStartX + 6 + layout.titleW, 16.5);
 
   ctx.restore();
 }
@@ -1357,7 +1317,7 @@ export function drawChronologicalTimeBands3D(
   isDimmed = false,
 ) {
   if (bands.length === 0) return;
-  const accentHex = statusAccentColor("active", "main", frame.blend("accent.primary"));
+  const ink = frame.theme.tokens;
   const topLineY = minY + 46;
   const bottomLineY = Math.max(topLineY + 44, maxY - 12);
 
@@ -1411,7 +1371,7 @@ export function drawChronologicalTimeBands3D(
     ctx.font = CAPTION_FONT_TICK_3D;
     const fitted = truncateTextToWidth(ctx, band.label, Math.max(36, labelSpanX - 18));
     const textW = ctx.measureText(fitted).width;
-    const badgeTotalW = Math.ceil(12 + textW + 4);
+    const badgeTotalW = Math.ceil(textW + 8);
 
     // Anchor planar time stamp in the bottom-right corner of each 3D sub-zone (`band`)
     const lblOriginX = Math.max(band.minX + 4, band.maxX - badgeTotalW - 6);
@@ -1424,20 +1384,9 @@ export function drawChronologicalTimeBands3D(
     const bx = (pDown.x - pOrigin.x) / 18;
     const by = (pDown.y - pOrigin.y) / 18;
 
+    const tickColor = isDimmed ? "#71717A" : band.isUndated ? ink["ink.muted"] : ink["ink.primary"];
+    const tickOpacity = isDimmed ? 0.65 : band.isUndated ? 0.78 : 0.88;
     if (gl) {
-      sharedCanvasGlyphPass.enqueueAffineEllipse({
-        originX: pOrigin.x,
-        originY: pOrigin.y,
-        tx,
-        ty,
-        bx,
-        by,
-        localCx: 3.5,
-        localCy: 9,
-        r: 2.1,
-        fillColor: isDimmed ? "#52525B" : band.isUndated ? "#71717A" : accentHex,
-        alpha: bandAlpha,
-      });
       const lookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
         text: fitted,
         font: CAPTION_FONT_TICK_3D,
@@ -1446,7 +1395,7 @@ export function drawChronologicalTimeBands3D(
         maxLines: 1,
         bucket,
       });
-      const localX = 9;
+      const localX = 3;
       const localY = 2.7;
       sharedCanvasGlyphPass.enqueueAffineGlyph({
         originX: pOrigin.x + tx * localX + bx * localY,
@@ -1456,8 +1405,8 @@ export function drawChronologicalTimeBands3D(
         axisYx: bx * lookup.logicalH,
         axisYy: by * lookup.logicalH,
         lookup,
-        primaryHex: isDimmed ? "#71717A" : band.isUndated ? "#A1A1AA" : "#E2E8F0",
-        primaryAlpha: bandAlpha * (isDimmed ? 0.65 : band.isUndated ? 0.78 : 0.88),
+        primaryHex: tickColor,
+        primaryAlpha: bandAlpha * tickOpacity,
       });
       continue;
     }
@@ -1468,17 +1417,9 @@ export function drawChronologicalTimeBands3D(
 
     ctx.shadowColor = "rgba(0, 0, 0, 0.68)";
     ctx.shadowBlur = 3;
-    ctx.fillStyle = isDimmed ? "#52525B" : band.isUndated ? "#71717A" : accentHex;
-    ctx.beginPath();
-    ctx.arc(3.5, 9, 2.1, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = isDimmed
-      ? "rgba(113, 113, 122, 0.65)"
-      : band.isUndated
-        ? "rgba(161, 161, 170, 0.78)"
-        : "rgba(226, 232, 240, 0.88)";
-    ctx.fillText(fitted, 10, 12.2);
+    ctx.fillStyle = tickColor;
+    ctx.globalAlpha *= tickOpacity;
+    ctx.fillText(fitted, 4, 12.2);
     ctx.restore();
   }
 

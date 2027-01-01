@@ -6,7 +6,7 @@ import { formatNodeIdHoverTooltip, formatNodeStatusHumanLabel } from "../../core
 import { wb } from "../../core/state.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type { WorldCardTooltipHitBox, WorldWhatIfChipHitBox } from "../canvasTypes.ts";
-import { resolveNodeClassBadgeStyle, truncateTextToWidth } from "../drawPrimitives.ts";
+import { truncateTextToWidth } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
 import type { LodDetailAlphas } from "../lod.ts";
 import { orderNodeEntitiesForDisplay } from "../sceneStatic.ts";
@@ -666,42 +666,6 @@ export function enqueueRestNodeCardGl2D(
     });
   }
 
-  // 3. Category Badge Dot (solid / bullseye / ring_dot / hollow per NodeClass)
-  const dotCx = x + 11.5;
-  const dotCy = y + hdrH * 0.5 + 0.5;
-  const dotR = 3.3 + nodeWeight * 1.1;
-  const badgeStyle =
-    effectiveStatus !== "active" || nodeBranchToken.isWhatIf
-      ? "solid"
-      : resolveNodeClassBadgeStyle(node.class);
-  if (badgeStyle === "solid") {
-    sharedCanvasCardPass2D.enqueueCircle({
-      cx: dotCx,
-      cy: dotCy,
-      r: dotR,
-      fillColor: accent,
-      alpha: baseAlpha,
-    });
-  } else {
-    sharedCanvasCardPass2D.enqueueCircle({
-      cx: dotCx,
-      cy: dotCy,
-      r: dotR,
-      borderColor: accent,
-      borderWidth: badgeStyle === "hollow" ? 1.35 : 1.2,
-      alpha: baseAlpha,
-    });
-    if (badgeStyle === "bullseye" || badgeStyle === "ring_dot") {
-      sharedCanvasCardPass2D.enqueueCircle({
-        cx: dotCx,
-        cy: dotCy,
-        r: dotR * (badgeStyle === "bullseye" ? 0.44 : 0.34),
-        fillColor: accent,
-        alpha: baseAlpha,
-      });
-    }
-  }
-
   if (lodAlphas.reducedAlpha <= 0.01) {
     return;
   }
@@ -714,12 +678,12 @@ export function enqueueRestNodeCardGl2D(
   const typeTextW = measureCtx.measureText(resolvedType2d).width;
   measureCtx.font = MONO_FONT_ID_FAINT;
   const idTextW = measureCtx.measureText(idLabel).width;
-  const headerMaxW = Math.max(48, w - (meta.dateLabel ? 70 : 30));
+  const headerMaxW = Math.max(48, w - (meta.dateLabel ? 62 : 22));
   const typeColor = isOtherDoc
     ? "#71717A"
     : nodeBranchToken.isWhatIf
       ? nodeBranchToken.textHex
-      : ink["ink.primary"];
+      : accent;
   const idColor = isOtherDoc ? "#52525B" : (ink["ink.faint"] ?? ink["ink.muted"]);
   const showIdInHeader = typeTextW + 5 + 16 < headerMaxW;
   const hdrLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
@@ -739,7 +703,7 @@ export function enqueueRestNodeCardGl2D(
       : {}),
   });
   sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
-    x: x + 20 - 1,
+    x: x + 12 - 1,
     y: y + 15.8 - 10.6,
     w: hdrLookup.logicalW,
     h: hdrLookup.logicalH,
@@ -757,8 +721,8 @@ export function enqueueRestNodeCardGl2D(
       preferredBranchId: node.branch_id,
     });
     if (tipText) {
-      const idStartX = x + 20 + typeTextW + 3;
-      const clampedW = Math.max(18, Math.min(idTextW + 6, x + 20 + headerMaxW - idStartX + 4));
+      const idStartX = x + 12 + typeTextW + 3;
+      const clampedW = Math.max(18, Math.min(idTextW + 6, x + 12 + headerMaxW - idStartX + 4));
       tooltipHits.push({
         key: `card-id-tip-2d::${cleanId}::${node.branch_id}`,
         node_id: cleanId,
@@ -918,7 +882,7 @@ export function enqueueRestNodeCardGl2D(
   if (nodeBranchToken.isWhatIf) {
     measureCtx.font = MONO_FONT_BADGE;
     const wiLabel = nodeBranchToken.badgeText;
-    const pillW = Math.min(92, Math.max(38, measureCtx.measureText(wiLabel).width + 17));
+    const pillW = Math.min(92, Math.max(38, measureCtx.measureText(wiLabel).width + 12));
     footerRightTagX -= pillW + 4;
     sharedCanvasCardPass2D.enqueueBox({
       wx: footerRightTagX,
@@ -927,13 +891,6 @@ export function enqueueRestNodeCardGl2D(
       wh: 13.5,
       radius: 3.5,
       fillColor: isOtherDoc ? "rgba(113, 113, 122, 0.14)" : nodeBranchToken.badgeBg,
-      alpha: fullAlpha,
-    });
-    sharedCanvasCardPass2D.enqueueCircle({
-      cx: footerRightTagX + 6,
-      cy: y + h - 10.2,
-      r: 2.0,
-      fillColor: isOtherDoc ? "#71717A" : nodeBranchToken.accentHex,
       alpha: fullAlpha,
     });
     const fittedWi = truncateTextToWidth(measureCtx, wiLabel, pillW - 12);
@@ -946,7 +903,7 @@ export function enqueueRestNodeCardGl2D(
       bucket,
     });
     sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
-      x: footerRightTagX + 10.5 - 1,
+      x: footerRightTagX + 6 - 1,
       y: y + h - 7 - 8.5,
       w: wiLookup.logicalW,
       h: wiLookup.logicalH,

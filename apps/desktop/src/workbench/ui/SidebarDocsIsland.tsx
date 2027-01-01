@@ -8,6 +8,7 @@ import { hudPortalContainer } from "#lib/portal";
 import { resolveNodeTypeLabel } from "../../codemirrorKeystavePlugin.ts";
 import {
   fileBaseName,
+  formatNodeStatusHumanLabel,
   hideSidebarHoverTooltip,
   markSidebarScrolling,
   showSidebarHoverTooltip,
@@ -417,7 +418,6 @@ function SourceExtractConfirmPopoverPortal() {
     >
       <div className="source-extract-confirm-top">
         <div className="source-extract-confirm-head">
-          <span className="source-extract-confirm-dot" aria-hidden="true" />
           <span className="source-extract-confirm-title">
             {t(hasPopSelection ? "doc.extractConfirmTitle" : "doc.extractBatchConfirmTitle")}
           </span>
@@ -1113,10 +1113,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                         className={`chronicle-date-group-header${group.isUndated ? " is-undated" : ""}`}
                         data-chronicle-date={group.dateKey}
                       >
-                        <span className="chronicle-date-label">
-                          <span className="chronicle-date-dot" />
-                          {dateLabel}
-                        </span>
+                        <span className="chronicle-date-label">{dateLabel}</span>
                         <span className="chronicle-date-count">{group.items.length}</span>
                       </li>
                     );
@@ -1124,6 +1121,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                       const isFocused = wb.focusedNodeId === item.cleanId;
                       const rawLabel = resolveNodeTypeLabel(item.nodeKind, activeProjMode, lang);
                       const typeLabel = zh ? rawLabel : rawLabel.toUpperCase();
+                      const statusLabel = formatNodeStatusHumanLabel(item.status, lang);
                       const summaryText = formatTimelineItemSummary(item.content, item.nodeId);
                       return (
                         <li
@@ -1153,7 +1151,7 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                           onMouseEnter={(ev) => {
                             if (contextMenu.open) return;
                             showSidebarHoverTooltip(ev.currentTarget, {
-                              badge: `${typeLabel} (${item.nodeId})`,
+                              badge: `${typeLabel} (${item.nodeId}) ${statusLabel}`,
                               rightMeta: dateLabel,
                               title: summaryText,
                               subMeta: `${item.docTitle} (${item.docRelPath})`,
@@ -1163,7 +1161,9 @@ export function SidebarDocsIsland({ container }: SidebarDocsIslandProps) {
                         >
                           <div className="chronicle-node-top">
                             <span className={`chronicle-node-badge status-${item.status}`}>
-                              <span className="chronicle-status-dot" />
+                              <span className={item.status === "stale" || item.status === "falsified" ? "chronicle-status" : "ks-sr-only"}>
+                                {statusLabel}
+                              </span>
                               <span className="chronicle-type-label">{typeLabel}</span>
                               <span className="chronicle-node-id">{item.nodeId}</span>
                             </span>

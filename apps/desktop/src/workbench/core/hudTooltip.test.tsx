@@ -540,7 +540,7 @@ test("wireHudTooltips reuses structured node card for Risk Audit downstream chip
   chip.setAttribute("data-status", "stale");
   chip.setAttribute("data-ks-tooltip", "#d-202 — 二期放款须待第三方共管协议签署");
   chip.setAttribute("data-ks-tooltip-mode", "always");
-  chip.innerHTML = `<span class="ks-plugin-status-dot" data-slot="badge-dot" data-tone="stale"></span><span>#d-202</span>`;
+  chip.innerHTML = `<span>#d-202</span>`;
   chip.getBoundingClientRect = () =>
     ({ left: 320, right: 410, top: 260, bottom: 282, width: 90, height: 22 }) as DOMRect;
   document.body.appendChild(chip);

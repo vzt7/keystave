@@ -120,7 +120,6 @@ export function AgentBranchBarIsland({ container }: AgentBranchBarIslandProps = 
           </span>
           <div className="ap-bb-chips">
             {inlineDetails.map((d) => {
-              const tok = getWhatIfBranchVisualToken(d.branch_id);
               const name = formatWhatIfFriendlyName(d.branch_id, d.title);
               return (
                 <button
@@ -133,7 +132,6 @@ export function AgentBranchBarIsland({ container }: AgentBranchBarIslandProps = 
                     void switchBranchInChat(d.branch_id);
                   }}
                 >
-                  <span className="ap-bb-dot" style={{ backgroundColor: tok.accentHex }} />
                   <span className="ap-bb-chip-text">{name}</span>
                 </button>
               );
@@ -182,7 +180,6 @@ export function AgentBranchBarIsland({ container }: AgentBranchBarIslandProps = 
 
   const barStyle: CSSProperties | undefined = activeToken
     ? ({
-        "--ap-bb-accent": activeToken.accentHex,
         "--ap-bb-text": activeToken.textHex,
         "--ap-bb-border": activeToken.badgeBorder,
         "--ap-bb-bg": activeToken.cardSurfaceTint,
@@ -197,10 +194,7 @@ export function AgentBranchBarIsland({ container }: AgentBranchBarIslandProps = 
       style={barStyle}
     >
       <div className="ap-bb-left">
-        <span
-          className="ap-bb-dot"
-          style={{ backgroundColor: activeToken?.accentHex ?? "#A855F7" }}
-        />
+        <Icon name="gitBranch" />
         {details.length > 1 ? (
           <Select
             value={activeBranch}

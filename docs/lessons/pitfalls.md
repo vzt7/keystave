@@ -192,7 +192,7 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 
 ### [PIT-09] A 2.5D territory's title bar floats off its tilted base
 - **Cause**: A title pill or hover backdrop drawn in flat screen space (`enqueueBox(headerWx, ...)`) over a projected base breaks perspective and pops as an axis-aligned box.
-- **Rule**: Draw territory and swimlane headers—including hover pills and status dots—through the affine basis `computeTerritoryCaptionLayout3D` (`captions3d.ts`, WebGL2 `enqueueAffineRoundedRect` / `enqueueAffineEllipse`); only volumetric 3D unfolds them into centered crown plaques (`drawVolumetricTerritoryCaptions3D`). Hit-test the same layout (PIT-19) ([canvas-engine.md](../modules/canvas-engine.md)).
+- **Rule**: Draw territory and swimlane headers and hover pills through the affine basis `computeTerritoryCaptionLayout3D` (`captions3d.ts`, WebGL2 `enqueueAffineRoundedRect`); only volumetric 3D unfolds them into centered crown plaques (`drawVolumetricTerritoryCaptions3D`). Hit-test the same layout (PIT-19) ([canvas-engine.md](../modules/canvas-engine.md)).
 - **Guard**: `canvasPerf.test.ts` and `workbench.test.ts` 3D caption/swimlane affine tests.
 
 ### [PIT-10] A dragged 2.5D node, or zoom, drifts away from the cursor

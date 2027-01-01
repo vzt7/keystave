@@ -255,6 +255,7 @@ function createHeadlessElement(tag: string): HTMLElement {
 
 type BoardIconKind =
   | "plus"
+  | "review"
   | "search"
   | "check"
   | "locate"
@@ -311,6 +312,8 @@ function createBoardSvgIcon(realDoc: Document | null, kind: BoardIconKind, size 
   if (kind === "plus") {
     addPath("M5 12h14");
     addPath("M12 5v14");
+  } else if (kind === "review") {
+    addPath("M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2");
   } else if (kind === "search") {
     addCircle("11", "11", "7");
     addPath("m20 20-3.5-3.5");
@@ -404,7 +407,6 @@ interface MountedCardDom {
   key: string;
   el: HTMLElement;
   dragGripEl: HTMLElement;
-  dotEl: HTMLElement;
   typeEl: HTMLElement;
   maturityEl: HTMLElement;
   docTagBtn: HTMLElement;
@@ -450,7 +452,7 @@ interface MountedCardDom {
   lastDimmedStr: string;
   lastDraggableKey: string;
   lastDragGripKey: string;
-  lastDotColor: string;
+  lastTypeColor: string;
   lastBranchBadgeKey: string;
   lastDecKey: string;
   lastSliceKey: string;
@@ -469,19 +471,15 @@ interface MountedColumnDom {
   el: HTMLElement;
   headEl: HTMLElement;
   titleBtnEl: HTMLElement;
-  tierDotEl: HTMLElement;
   titleEl: HTMLElement;
   countsEl: HTMLElement;
   totalPillEl: HTMLElement;
   stalePillBtn: HTMLElement;
-  staleDotEl: HTMLElement;
   staleCountEl: HTMLElement;
   falsifiedPillBtn: HTMLElement;
-  falsifiedDotEl: HTMLElement;
   falsifiedCountEl: HTMLElement;
   addBtnEl: HTMLElement;
   dropBannerEl: HTMLElement;
-  dropDotEl: HTMLElement;
   dropTextEl: HTMLElement;
   scrollEl: HTMLElement;
   spacerEl: HTMLElement;
@@ -602,7 +600,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     branchId: string;
     sourceColId: string;
     sourceLabel: string;
-    dotColor: string;
     snippet: string;
     cardEl: HTMLElement;
     startX: number;
@@ -664,14 +661,9 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const btn = createEl("button", "ks-board-filter-chip");
     (btn as HTMLButtonElement).type = "button";
     btn.setAttribute("data-board-filter", spec.id);
-    const dot = createEl("span", "ks-board-filter-dot");
     const labelEl = createEl("span", "ks-board-filter-label");
     const countEl = createEl("span", "ks-board-filter-count");
-    if (spec.id !== "all") {
-      btn.append(dot, labelEl, countEl);
-    } else {
-      btn.append(labelEl, countEl);
-    }
+    btn.append(labelEl, countEl);
     filterBtns.set(spec.id, { btn, labelEl, countEl });
     filterBarEl.appendChild(btn);
   }
@@ -769,9 +761,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
   const dragGuideEl = createEl("div", "ks-board-drag-guide");
   dragGuideEl.hidden = true;
   dragGuideEl.setAttribute("aria-live", "polite");
-  const dragGuideDotEl = createEl("span", "ks-board-drag-guide-dot");
   const dragGuideTextEl = createEl("span", "ks-board-drag-guide-text");
-  dragGuideEl.append(dragGuideDotEl, dragGuideTextEl);
+  dragGuideEl.append(dragGuideTextEl);
 
   rootEl.append(toolbarEl, jumpRailEl, viewportEl, selectionBarEl, dragGuideEl);
 
@@ -791,7 +782,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     rootEl.style.setProperty("--ks-board-ink-body", tokens.theme["ink.body"]);
     rootEl.style.setProperty("--ks-board-ink-muted", tokens.theme["ink.muted"]);
     rootEl.style.setProperty("--ks-board-ink-faint", tokens.theme["ink.faint"]);
-    rootEl.style.setProperty("--ks-board-principle", tokens.theme["tier.principle"]);
     rootEl.style.setProperty("--ks-board-stale", tokens.status.stale);
     rootEl.style.setProperty("--ks-board-falsified", tokens.status.falsified);
     viewportEl.style.setProperty("--ks-board-ground", tokens.theme["canvas.ground"]);
@@ -801,7 +791,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     viewportEl.style.setProperty("--ks-board-ink-body", tokens.theme["ink.body"]);
     viewportEl.style.setProperty("--ks-board-ink-muted", tokens.theme["ink.muted"]);
     viewportEl.style.setProperty("--ks-board-ink-faint", tokens.theme["ink.faint"]);
-    viewportEl.style.setProperty("--ks-board-principle", tokens.theme["tier.principle"]);
     viewportEl.style.setProperty("--ks-board-stale", tokens.status.stale);
     viewportEl.style.setProperty("--ks-board-falsified", tokens.status.falsified);
   };
@@ -878,13 +867,12 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     dragGripEl.hidden = true;
     dragGripEl.setAttribute("aria-hidden", "true");
     dragGripEl.appendChild(createBoardSvgIcon(realDoc, "grip", 11));
-    const dotEl = createEl("span", "ks-board-dot");
     const typeEl = createEl("span", "ks-board-type");
     const maturityEl = createBadge("ks-board-maturity");
     const docTagBtn = createEl("button", "ks-board-doc-tag");
     (docTagBtn as HTMLButtonElement).type = "button";
     docTagBtn.hidden = true;
-    metaLeftEl.append(dragGripEl, dotEl, typeEl, maturityEl, docTagBtn);
+    metaLeftEl.append(dragGripEl, typeEl, maturityEl, docTagBtn);
 
     const badgesEl = createEl("div", "ks-board-badges");
     const causalBadgeEl = createBadge();
@@ -950,7 +938,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       key,
       el,
       dragGripEl,
-      dotEl,
       typeEl,
       maturityEl,
       docTagBtn,
@@ -996,7 +983,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       lastDimmedStr: "",
       lastDraggableKey: "",
       lastDragGripKey: "",
-      lastDotColor: "",
+      lastTypeColor: "",
       lastBranchBadgeKey: "",
       lastDecKey: "",
       lastSliceKey: "",
@@ -1267,15 +1254,15 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       }
 
       const classHex = activeTokens.classes[card.nodeClass] ?? activeTokens.classes.evidence;
-      const dotColor =
+      const typeColor =
         card.effectiveStatus === "falsified"
           ? activeTokens.status.falsified
           : card.effectiveStatus === "stale"
             ? activeTokens.status.stale
             : classHex;
-      if (cardDom.lastDotColor !== dotColor) {
-        cardDom.lastDotColor = dotColor;
-        cardDom.dotEl.style.background = dotColor;
+      if (cardDom.lastTypeColor !== typeColor) {
+        cardDom.lastTypeColor = typeColor;
+        cardDom.typeEl.style.setProperty("--board-type", typeColor);
       }
 
       const typeSig = `${modeId}:${card.kindKey}`;
@@ -1559,9 +1546,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const titleBtnEl = createEl("button", "ks-board-col-title-btn");
     (titleBtnEl as HTMLButtonElement).type = "button";
 
-    const tierDotEl = createEl("span", "ks-board-tier-dot");
     const titleEl = createEl("span", "ks-board-col-title");
-    titleBtnEl.append(tierDotEl, titleEl);
+    titleBtnEl.append(titleEl);
 
     const countsEl = createEl("span", "ks-board-col-counts");
     const totalPillEl = createEl("span", "ks-board-count-pill");
@@ -1570,17 +1556,15 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     (stalePillBtn as HTMLButtonElement).type = "button";
     stalePillBtn.setAttribute("data-jump-status", "stale");
     stalePillBtn.hidden = true;
-    const staleDotEl = createEl("span", "ks-board-count-dot");
     const staleCountEl = createEl("span");
-    stalePillBtn.append(staleDotEl, staleCountEl);
+    stalePillBtn.append(createBoardSvgIcon(realDoc, "review"), staleCountEl);
 
     const falsifiedPillBtn = createEl("button", "ks-board-count-pill clickable");
     (falsifiedPillBtn as HTMLButtonElement).type = "button";
     falsifiedPillBtn.setAttribute("data-jump-status", "falsified");
     falsifiedPillBtn.hidden = true;
-    const falsifiedDotEl = createEl("span", "ks-board-count-dot");
     const falsifiedCountEl = createEl("span");
-    falsifiedPillBtn.append(falsifiedDotEl, falsifiedCountEl);
+    falsifiedPillBtn.append(createBoardSvgIcon(realDoc, "close"), falsifiedCountEl);
 
     const addBtnEl = createEl("button", "ks-board-col-add-btn");
     (addBtnEl as HTMLButtonElement).type = "button";
@@ -1593,9 +1577,8 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     const dropBannerEl = createEl("div", "ks-board-col-drop-banner");
     dropBannerEl.hidden = true;
     dropBannerEl.setAttribute("aria-hidden", "true");
-    const dropDotEl = createEl("span", "ks-board-col-drop-dot");
     const dropTextEl = createEl("span", "ks-board-col-drop-text");
-    dropBannerEl.append(dropDotEl, dropTextEl);
+    dropBannerEl.append(dropTextEl);
 
     const scrollEl = createEl("div", "ks-board-col-scroll");
     const spacerEl = createEl("div", "ks-board-col-spacer");
@@ -1609,19 +1592,15 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       el,
       headEl,
       titleBtnEl,
-      tierDotEl,
       titleEl,
       countsEl,
       totalPillEl,
       stalePillBtn,
-      staleDotEl,
       staleCountEl,
       falsifiedPillBtn,
-      falsifiedDotEl,
       falsifiedCountEl,
       addBtnEl,
       dropBannerEl,
-      dropDotEl,
       dropTextEl,
       scrollEl,
       spacerEl,
@@ -1788,10 +1767,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
           cnt.textContent = String(col.cards.length);
           pill.append(lbl, cnt);
           if (col.staleCount > 0 || col.falsifiedCount > 0) {
-            const alertDot = createEl("span", "ks-board-jump-alert");
-            alertDot.style.background =
-              col.falsifiedCount > 0 ? activeTokens.status.falsified : activeTokens.status.stale;
-            pill.appendChild(alertDot);
+            cnt.style.color = col.falsifiedCount > 0 ? activeTokens.status.falsified : activeTokens.status.stale;
           }
           pills.push(pill);
         }
@@ -2008,7 +1984,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
           colDom.headEl.removeAttribute("data-case-id");
           colDom.headEl.removeAttribute("data-doc-rel-path");
         }
-        colDom.tierDotEl.setAttribute("data-tier", col.kind);
       }
 
       const x = BOARD_PAD_X + c * BOARD_COL_STRIDE;
@@ -2036,7 +2011,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       }
       if (colDom.lastTierColor !== tierColor) {
         colDom.lastTierColor = tierColor;
-        colDom.tierDotEl.style.background = tierColor;
+        colDom.titleEl.style.setProperty("--board-tier", tierColor);
       }
 
       const totalStr = String(col.cards.length);
@@ -2050,10 +2025,11 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         colDom.lastStaleKey = staleKey;
         if (col.staleCount > 0) {
           colDom.stalePillBtn.hidden = false;
-          colDom.staleDotEl.style.background = activeTokens.status.stale;
+          colDom.stalePillBtn.style.color = activeTokens.status.stale;
           colDom.staleCountEl.textContent = String(col.staleCount);
           colDom.stalePillBtn.title =
             state.lang === "zh" ? "定位到下一张待复核卡片" : "Jump to next stale card";
+          colDom.stalePillBtn.setAttribute("aria-label", `${colDom.stalePillBtn.title} (${col.staleCount})`);
         } else {
           colDom.stalePillBtn.hidden = true;
         }
@@ -2067,10 +2043,11 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
         colDom.lastFalsifiedKey = falsifiedKey;
         if (col.falsifiedCount > 0) {
           colDom.falsifiedPillBtn.hidden = false;
-          colDom.falsifiedDotEl.style.background = activeTokens.status.falsified;
+          colDom.falsifiedPillBtn.style.color = activeTokens.status.falsified;
           colDom.falsifiedCountEl.textContent = String(col.falsifiedCount);
           colDom.falsifiedPillBtn.title =
             state.lang === "zh" ? "定位到下一张已证伪卡片" : "Jump to next falsified card";
+          colDom.falsifiedPillBtn.setAttribute("aria-label", `${colDom.falsifiedPillBtn.title} (${col.falsifiedCount})`);
         } else {
           colDom.falsifiedPillBtn.hidden = true;
         }
@@ -2193,7 +2170,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
           colDom.el.removeAttribute("data-drop-target");
         }
         colDom.dropBannerEl.hidden = false;
-        colDom.dropDotEl.style.background = colDom.lastTierColor || "#38bdf8";
         colDom.dropTextEl.textContent = formatDropColumnAction(col, groupBy, lang, isHovered);
       } else {
         colDom.el.setAttribute("data-drop-state", "disabled");
@@ -2204,11 +2180,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
 
     const hoveredCol = hoveredColId ? colById.get(hoveredColId) : undefined;
     if (hoveredCol && hoveredCol.id !== activeDragCard.sourceColId && (hoveredCol.dropKind || hoveredCol.dropMaturity)) {
-      const targetColor =
-        groupBy === "flow" && isNodeClass(hoveredCol.id)
-          ? (activeTokens.classes[hoveredCol.id as NodeClass] ?? "#38bdf8")
-          : hoveredCol.tierColorHint || "#38bdf8";
-      dragGuideDotEl.style.background = targetColor;
       dragGuideEl.setAttribute("data-guide-tone", "ready");
       if (groupBy === "maturity" && hoveredCol.dropMaturity) {
         const shortTarget = formatMaturityShortLabel(hoveredCol.dropMaturity, lang);
@@ -2226,7 +2197,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     }
 
     if (hoveredCol && hoveredCol.id !== activeDragCard.sourceColId) {
-      dragGuideDotEl.style.background = "#f59e0b";
       dragGuideEl.setAttribute("data-guide-tone", "blocked");
       if (hoveredCol.kind === "principle" || hoveredCol.id === "principle") {
         dragGuideTextEl.textContent =
@@ -2245,7 +2215,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       return;
     }
 
-    dragGuideDotEl.style.background = "#a1a1aa";
     dragGuideEl.setAttribute("data-guide-tone", "idle");
     dragGuideTextEl.textContent =
       groupBy === "maturity"
@@ -2525,18 +2494,16 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
     panDragSession = null;
     rootEl.removeAttribute("data-panning");
   };
-  const createDragGhost = (dotColor: string, cleanId: string, snippet: string) => {
+  const createDragGhost = (cleanId: string, snippet: string) => {
     dragGhostEl?.remove();
     const ghost = createEl("div", "ks-board-drag-ghost");
     ghost.setAttribute("aria-hidden", "true");
-    const dot = createEl("span", "ks-board-drag-ghost-dot");
-    dot.style.background = dotColor;
     const idSpan = createEl("span", "ks-board-drag-ghost-id");
     idSpan.textContent = `#${cleanId}`;
     const textSpan = createEl("span", "ks-board-drag-ghost-text");
     const compact = snippet.replace(/\s+/g, " ").trim();
     textSpan.textContent = compact.length > 32 ? `${compact.slice(0, 32)}…` : compact;
-    ghost.append(dot, idSpan, textSpan);
+    ghost.append(idSpan, textSpan);
     rootEl.appendChild(ghost);
     dragGhostEl = ghost;
   };
@@ -2677,7 +2644,7 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       realWin?.getSelection?.()?.removeAllRanges?.();
       clearBoardHover();
       api.suppressHoverPeek?.(0);
-      createDragGhost(cand.dotColor, cand.cleanId, cand.snippet);
+      createDragGhost(cand.cleanId, cand.snippet);
     }
 
     if (activeDragCard.pointerId !== pointerId) return;
@@ -2815,10 +2782,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       groupBy === "maturity"
         ? formatMaturityShortLabel(sourceCard?.maturity ?? "working", state.lang)
         : sourceCol?.title || "";
-    const dotColor =
-      cardEl.querySelector<HTMLElement>(".ks-board-dot")?.style.background ||
-      sourceCol?.tierColorHint ||
-      "#38bdf8";
     const snippet =
       sourceCard?.displayText ||
       cardEl.querySelector<HTMLElement>(".ks-board-card-body")?.textContent ||
@@ -2832,7 +2795,6 @@ function mountBoardView(host: HTMLElement, api: CanvasViewApi): CanvasViewHandle
       branchId,
       sourceColId,
       sourceLabel,
-      dotColor,
       snippet,
       cardEl,
       startX: Number.isFinite(ptrEv.clientX) ? ptrEv.clientX : 0,

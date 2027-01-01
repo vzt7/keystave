@@ -381,22 +381,6 @@ export function SettingsPluginsIsland({
           const hasError = Boolean(record.error);
           const isDormant = record.state === "dormant";
           const isStandby = record.state === "standby";
-          const isPending = isDormant || isStandby || record.state === "activating";
-          const dotClass = hasError
-            ? "error"
-            : record.active
-              ? "active"
-              : isPending
-                ? "standby"
-                : "disabled";
-          const dotLevel = hasError
-            ? "critical"
-            : record.active
-              ? "healthy"
-              : isPending
-                ? "warning"
-                : undefined;
-
           const slots = def.slots ?? [];
           const activationEvents = (def.activationEvents ?? []).filter(
             (ev) => ev !== "*" && ev !== "onStartup",
@@ -416,11 +400,6 @@ export function SettingsPluginsIsland({
             >
               <div className="ks-plugin-card-head plugin-item-top">
                 <div className="ks-plugin-card-title-row plugin-item-title-row">
-                  <span
-                    className={`ks-plugin-status-dot plugin-status-dot ${dotClass}`}
-                    data-slot="badge-dot"
-                    data-level={dotLevel}
-                  />
                   <span className="ks-plugin-card-name plugin-name">{name}</span>
                   <span className="ks-plugin-card-id plugin-meta">
                     {verText}
@@ -507,6 +486,10 @@ export function SettingsPluginsIsland({
                 </div>
               ) : semantic && !isEnabled ? (
                 <div className="ks-plugin-card-standby">{t("embedding.disabled")}</div>
+              ) : record.state === "activating" ? (
+                <div className="ks-plugin-card-standby" role="status">
+                  {zh ? "正在启用插件…" : "Activating plugin…"}
+                </div>
               ) : isDormant && !semantic ? (
                 <div className="ks-plugin-card-standby" data-plugin-dormant={def.id}>
                   {zh

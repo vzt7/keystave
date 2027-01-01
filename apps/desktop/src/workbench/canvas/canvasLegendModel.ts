@@ -1,4 +1,5 @@
 // Single source of truth for the canvas legend, controls, and shortcuts rendered by `<CanvasHelpPopoverIsland />`.
+import type { Icons } from "../../icons.ts";
 import type { NodeClass } from "../../types.ts";
 import { NODE_CLASS_COLORS } from "./drawPrimitives.ts";
 import { resolveEdgeRelationStyle } from "./edgeStyling.ts";
@@ -7,7 +8,7 @@ export type LegendNodeClass = Exclude<NodeClass, "unclassified">;
 
 export interface LegendClassEntry {
   cls: LegendNodeClass;
-  dotVariant: "solid" | "ring" | "hollow" | "bullseye";
+  icon: keyof typeof Icons;
   color: string;
   labelKey: `legend.class.${LegendNodeClass}`;
 }
@@ -18,14 +19,14 @@ export const CANVAS_LEGEND_STATUS_COLORS = {
 } as const;
 
 export const CANVAS_LEGEND_CLASS_ITEMS: readonly LegendClassEntry[] = [
-  { cls: "evidence", dotVariant: "solid", color: NODE_CLASS_COLORS.evidence, labelKey: "legend.class.evidence" },
-  { cls: "claim", dotVariant: "solid", color: NODE_CLASS_COLORS.claim, labelKey: "legend.class.claim" },
-  { cls: "question", dotVariant: "ring", color: NODE_CLASS_COLORS.question, labelKey: "legend.class.question" },
-  { cls: "option", dotVariant: "hollow", color: NODE_CLASS_COLORS.option, labelKey: "legend.class.option" },
-  { cls: "decision", dotVariant: "solid", color: NODE_CLASS_COLORS.decision, labelKey: "legend.class.decision" },
-  { cls: "outcome", dotVariant: "bullseye", color: NODE_CLASS_COLORS.outcome, labelKey: "legend.class.outcome" },
-  { cls: "goal", dotVariant: "bullseye", color: NODE_CLASS_COLORS.goal, labelKey: "legend.class.goal" },
-  { cls: "principle", dotVariant: "solid", color: NODE_CLASS_COLORS.principle, labelKey: "legend.class.principle" },
+  { cls: "evidence", icon: "fileText", color: NODE_CLASS_COLORS.evidence, labelKey: "legend.class.evidence" },
+  { cls: "claim", icon: "chat", color: NODE_CLASS_COLORS.claim, labelKey: "legend.class.claim" },
+  { cls: "question", icon: "search", color: NODE_CLASS_COLORS.question, labelKey: "legend.class.question" },
+  { cls: "option", icon: "layers", color: NODE_CLASS_COLORS.option, labelKey: "legend.class.option" },
+  { cls: "decision", icon: "checklist", color: NODE_CLASS_COLORS.decision, labelKey: "legend.class.decision" },
+  { cls: "outcome", icon: "activity", color: NODE_CLASS_COLORS.outcome, labelKey: "legend.class.outcome" },
+  { cls: "goal", icon: "target", color: NODE_CLASS_COLORS.goal, labelKey: "legend.class.goal" },
+  { cls: "principle", icon: "scale", color: NODE_CLASS_COLORS.principle, labelKey: "legend.class.principle" },
 ];
 
 export const CANVAS_LEGEND_EDGE_SPECS = {

@@ -37,11 +37,7 @@ import { wb } from "../core/state.ts";
 import { callWriteWithReceipt } from "../core/writeReceipts.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { applyWhatIfBranchAction, renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
-import {
-  formatWhatIfFriendlyName,
-  getResolvedWhatIfDetails,
-  getWhatIfBranchVisualToken,
-} from "../dock/whatIfModel.ts";
+import { formatWhatIfFriendlyName, getResolvedWhatIfDetails } from "../dock/whatIfModel.ts";
 import { useDraftDismiss } from "./useDraftDismiss.ts";
 import { useHudStore } from "./useHudStore.ts";
 
@@ -482,7 +478,6 @@ export function WhatIfStepDialog() {
     if (!dialog.open || !snap || !branchId) {
       return {
         detail: undefined,
-        token: getWhatIfBranchVisualToken(branchId),
         friendlyName: formatWhatIfFriendlyName(branchId),
         editingNode: undefined,
         existingRel: null,
@@ -492,7 +487,6 @@ export function WhatIfStepDialog() {
     }
     const details = getResolvedWhatIfDetails();
     const detail = details.find((d) => d.branch_id === branchId);
-    const token = getWhatIfBranchVisualToken(branchId);
     const friendlyName = formatWhatIfFriendlyName(branchId, detail?.title);
 
     const filtered = filterAndOverlayCounterfactualScene(
@@ -543,7 +537,6 @@ export function WhatIfStepDialog() {
 
     return {
       detail,
-      token,
       friendlyName,
       editingNode,
       existingRel,
@@ -754,10 +747,6 @@ export function WhatIfStepDialog() {
             id="whatif-step-branch-pill"
             className="inline-flex w-fit items-center gap-2 rounded-md border border-border bg-muted/60 px-2.5 py-1 text-xs text-foreground"
           >
-            <span
-              className="size-[5px] shrink-0 rounded-full"
-              style={{ backgroundColor: contextData.token.accentHex }}
-            />
             <span>{contextData.friendlyName}</span>
             <span className="font-mono text-muted-foreground">({branchId})</span>
           </div>
@@ -893,8 +882,6 @@ export function EditWhatIfMetaDialog() {
     () => (snap ? getResolvedWhatIfDetails().find((d) => d.branch_id === branchId) : undefined),
     [snap, branchId, dialog.seq],
   );
-  const token = getWhatIfBranchVisualToken(branchId);
-
   const [title, setTitle] = useState("");
   const [hypothesis, setHypothesis] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -972,12 +959,8 @@ export function EditWhatIfMetaDialog() {
             <DialogDescription>{t("whatif.editMetaSubtitle")}</DialogDescription>
           </DialogHeader>
 
-          <div className="inline-flex w-fit items-center gap-2 rounded-md border border-border bg-muted/60 px-2.5 py-1 font-mono text-xs text-muted-foreground">
-            <span
-              className="size-[5px] shrink-0 rounded-full"
-              style={{ backgroundColor: token.accentHex }}
-            />
-            <span>{branchId}</span>
+          <div className="w-fit rounded-md border border-border bg-muted/60 px-2.5 py-1 font-mono text-xs text-muted-foreground">
+            {branchId}
           </div>
 
           <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
@@ -1057,7 +1040,6 @@ export function WhatIfConfirmDialog() {
     if (dialog.open) setSubmitting(false);
   }, [dialog.open, dialog.seq]);
 
-  const token = getWhatIfBranchVisualToken(branchId);
   const friendlyName = formatWhatIfFriendlyName(branchId, detail?.title);
   const previewNodes = impact?.addedNodes.slice(0, 8) ?? [];
   const remainingNodes = Math.max(0, (impact?.addedNodes.length ?? 0) - previewNodes.length);
@@ -1116,10 +1098,6 @@ export function WhatIfConfirmDialog() {
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2">
             <span className="inline-flex items-center gap-2 font-mono text-xs text-foreground">
-              <span
-                className="size-[5px] shrink-0 rounded-full"
-                style={{ backgroundColor: token.accentHex }}
-              />
               <span>{friendlyName}</span>
               <span className="text-muted-foreground">({branchId})</span>
             </span>

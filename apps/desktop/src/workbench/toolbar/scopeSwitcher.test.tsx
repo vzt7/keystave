@@ -174,11 +174,11 @@ function mountScopeToolbarDom() {
         <div class="ks-toolbar-droplist ks-droplist-left" id="scope-droplist-menu" role="menu">
           <div class="ks-droplist-header">显示范围</div>
           <button type="button" class="ks-droplist-item active" data-scope-opt="project">
-            <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span>画布文档</span></span>
+            <span class="ks-droplist-item-left"><span>画布文档</span></span>
             <span class="ks-droplist-tag" id="scope-opt-project-tag">0</span>
           </button>
           <button type="button" class="ks-droplist-item" data-scope-opt="file">
-            <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span>当前文档</span></span>
+            <span class="ks-droplist-item-left"><span>当前文档</span></span>
             <span class="ks-droplist-tag" id="scope-opt-file-tag">0</span>
           </button>
           <div class="ks-scope-docs-section" id="scope-droplist-docs-section" hidden></div>
@@ -374,6 +374,7 @@ describe("Document Scope Switcher & Cross-Feature Linkages", () => {
     expect(searchWrapLarge?.hidden).toBe(false);
     const rows = document.querySelectorAll("#scope-droplist-docs-scroll .ks-scope-doc-item");
     expect(rows.length).toBe(SCOPE_SWITCHER_MAX_VISIBLE);
+    expect(document.querySelector("#scope-droplist-menu .ks-scope-doc-dot")).toBeNull();
     expect(rows[0]?.getAttribute("data-scope-doc-path")).toBe("cases/doc-1.md");
     expect(document.querySelector(".ks-scope-docs-more")?.textContent).toContain("25");
     const outsideWrap = document.getElementById("scope-droplist-active-outside");

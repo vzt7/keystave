@@ -337,14 +337,6 @@ export function SemanticRecallPluginControls({
     }
   };
 
-  const dotLevel = status?.last_error || status?.model_state === "offline"
-    ? "critical"
-    : status?.indexing_in_progress || downloading
-      ? "warning"
-      : status && status.total_nodes > 0 && status.indexed_nodes >= status.total_nodes
-        ? "healthy"
-        : undefined;
-
   const recommendedScore = status?.recommended_min_score;
   const statusText = status
     ? status.indexing_in_progress
@@ -435,12 +427,7 @@ export function SemanticRecallPluginControls({
       ) : null}
 
       <div className="ks-semantic-status-bar">
-        <div className="ks-semantic-status-summary">
-          <span
-            className={`ks-plugin-status-dot ${dotLevel === "critical" ? "error" : dotLevel === "healthy" ? "active" : dotLevel === "warning" ? "standby" : "disabled"}`}
-            data-slot="badge-dot"
-            data-level={dotLevel}
-          />
+        <div className="ks-semantic-status-summary" role="status">
           <span className="ks-semantic-status-text" data-semantic-status-text="true">
             {statusText}
             {recommendedScore !== undefined

@@ -224,12 +224,10 @@ function buildScopeDocRowElement(
 
   const left = document.createElement("span");
   left.className = "ks-scope-doc-left";
-  const dot = document.createElement("i");
-  dot.className = `ks-scope-doc-dot${isPrinciple ? " is-principle" : ""}`;
   const titleSpan = document.createElement("span");
   titleSpan.className = "ks-scope-doc-title";
   titleSpan.textContent = doc.title?.trim() || doc.id;
-  left.append(dot, titleSpan);
+  left.appendChild(titleSpan);
 
   const right = document.createElement("span");
   right.className = "ks-scope-doc-right";
@@ -419,11 +417,9 @@ function syncCustomThemeDroplistRows(menuEl: HTMLElement) {
     row.dataset.themeOpt = theme.id;
     const left = document.createElement("span");
     left.className = "ks-droplist-item-left";
-    const dot = document.createElement("i");
-    dot.className = "ks-droplist-dot";
     const label = document.createElement("span");
     label.textContent = resolveCanvasThemeLabel(theme);
-    left.append(dot, label);
+    left.appendChild(label);
     const tag = document.createElement("span");
     tag.className = "ks-droplist-tag";
     tag.textContent = "VAULT";
@@ -468,11 +464,9 @@ function syncPluginViewDroplistRows(menuEl: HTMLElement): void {
     row.dataset.canvasView = ext.id;
     const left = document.createElement("span");
     left.className = "ks-droplist-item-left";
-    const dot = document.createElement("i");
-    dot.className = "ks-droplist-dot";
     const label = document.createElement("span");
     label.textContent = resolveLocalizedText(ext.label, lang) || ext.id;
-    left.append(dot, label);
+    left.appendChild(label);
     const tag = document.createElement("span");
     tag.className = "ks-droplist-tag";
     tag.textContent = ext.badge ?? "VIEW";

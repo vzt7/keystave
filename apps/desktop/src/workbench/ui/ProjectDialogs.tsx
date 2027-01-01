@@ -73,6 +73,10 @@ export function CreateProjectDialog() {
   const snap = storeSnap ?? wb.SNAP;
   const inspection = dialog.inspection;
   const folderPath = dialog.checkingPath ?? inspection?.path;
+  const folderName = folderPath?.split(folderPath.startsWith("/") ? "/" : /[\\/]/).filter(Boolean).at(-1);
+  const originalName = inspection?.relocate_project_id
+    ? snap?.projects?.find(p => p.project_id === inspection.relocate_project_id)?.name
+    : undefined;
   const edited = useRef({ name: false, description: false });
 
   const [activeThemeTab, setActiveThemeTab] = useState<ProjectThemeTabId>("universal");
@@ -101,6 +105,7 @@ export function CreateProjectDialog() {
   const registeredReachable = isInspectionRegisteredAndReachable(inspection, snap);
   const isExistingProject = Boolean(inspection && (registeredReachable || inspection.has_keystave_dir));
   const showInitFields = !isExistingProject;
+  const showFolderName = isExistingProject && Boolean(folderName && folderName !== folderPath);
 
   const detectBanner = useMemo(() => {
     if (dialog.checkingPath) return { state: "checking", text: t("modal.projChecking") };
@@ -108,7 +113,7 @@ export function CreateProjectDialog() {
     if (inspection.relocate_project_id) {
       return {
         state: "existing_project" as const,
-        text: t("modal.projDetectMoved"),
+        text: tf("modal.projDetectMoved", { name: originalName || inspection.relocate_project_id }),
       };
     }
     if (registeredReachable) {
@@ -133,7 +138,7 @@ export function CreateProjectDialog() {
       state: "empty_dir" as const,
       text: t("modal.projDetectEmptyDir"),
     };
-  }, [inspection, dialog.checkingPath, registeredReachable, lang]);
+  }, [inspection, dialog.checkingPath, registeredReachable, originalName, lang]);
 
   // Reset modal form state whenever opened freshly
   useEffect(() => {
@@ -318,6 +323,17 @@ export function CreateProjectDialog() {
   const namePlaceholder = `${examplePrefix}${lang === "zh" ? preset.sampleNameZh : preset.sampleNameEn}`;
   const descPlaceholder = `${examplePrefix}${lang === "zh" ? preset.sampleDescZh : preset.sampleDescEn}`;
   const submitDisabled = submitting || Boolean(dialog.checkingPath) || (isNativeTauriWindow() && !inspection);
+  const folderStatus = (
+    <span
+      id="new-proj-detect-banner"
+      role="status"
+      hidden={!detectBanner}
+      data-detect-state={detectBanner?.state}
+      className="ks-proj-detect-inline"
+    >
+      {detectBanner?.text}
+    </span>
+  );
 
   return (
     <Dialog
@@ -330,6 +346,7 @@ export function CreateProjectDialog() {
         id="create-project-modal"
         showCloseButton={false}
         data-project-mode-selector="humanistic-cards"
+        data-existing-project={isExistingProject}
         data-active-theme-tab={activeThemeTab}
         className="ks-create-project-card flex max-h-[90vh] max-w-none flex-col overflow-y-auto p-0 gap-0 sm:max-w-none"
       >
@@ -347,15 +364,15 @@ export function CreateProjectDialog() {
                   ? t("modal.relocateProjectTitle")
                   : isExistingProject ? t("modal.openProjectTitle") : t("modal.newProjTitle")}
               </DialogTitle>
-              <DialogDescription className="ks-sr-only">
-                {isExistingProject && detectBanner ? detectBanner.text : t("modal.newProjSubtitle")}
+              <DialogDescription className={isExistingProject ? "ks-modal-subtitle" : "ks-sr-only"}>
+                {isExistingProject ? folderStatus : t("modal.newProjSubtitle")}
               </DialogDescription>
             </div>
             <button
               type="button"
               className="ks-modal-close-btn"
-              title="Close (Esc)"
-              aria-label="Close"
+              title={t("modal.close") + " (Esc)"}
+              aria-label={t("modal.close")}
               disabled={submitting}
               onClick={handleClose}
             >
@@ -365,6 +382,7 @@ export function CreateProjectDialog() {
 
           <div
             id="new-proj-folder-bar"
+            data-named={showFolderName}
             data-empty={folderPath ? "false" : "true"}
             data-detect-state={detectBanner?.state}
             onClick={(ev) => {
@@ -374,28 +392,20 @@ export function CreateProjectDialog() {
             }}
             className="ks-proj-folder-bar"
           >
-            <div className="ks-proj-folder-icon" aria-hidden="true">
-              <Icon name="folder" className="size-4" />
-            </div>
+            {showFolderName && (
+              <bdi className="ks-proj-folder-name" title={folderName}>{folderName}</bdi>
+            )}
             <div className="ks-proj-folder-meta">
               <code
                 id="new-proj-path-display"
+                dir="ltr"
                 data-empty={folderPath ? "false" : "true"}
                 title={folderPath}
                 className="ks-proj-folder-path"
               >
                 {folderPath ?? t("modal.projFolderEmptyHint")}
               </code>
-              <div
-                id="new-proj-detect-banner"
-                role="status"
-                hidden={!detectBanner}
-                data-detect-state={detectBanner?.state}
-                className="ks-proj-detect-inline"
-              >
-                <span className="ks-proj-detect-dot" aria-hidden="true" />
-                <span>{detectBanner?.text ?? ""}</span>
-              </div>
+              {!isExistingProject && folderStatus}
             </div>
             <button
               ref={repickBtnRef}
@@ -567,7 +577,7 @@ export function CreateProjectDialog() {
                               ) : null}
                               <span
                                 data-mode-tag-layer={`l${idx + 1}`}
-                                className={`ks-mode-tag-pill l${idx + 1}`}
+                                className="ks-mode-tag-pill"
                               >
                                 {tagText}
                               </span>
@@ -717,7 +727,7 @@ export function RelocateProjectDialog() {
         id="relocate-project-modal"
         showCloseButton={false}
         data-relocate-project-dialog="true"
-        className="ks-relocate-project-card flex max-w-none flex-col p-0 gap-0 sm:max-w-none"
+        className="ks-relocate-project-card flex max-h-[90vh] max-w-none flex-col overflow-y-auto p-0 gap-0 sm:max-w-none"
       >
         <div className="ks-create-project-form">
           <div className="ks-modal-header" data-slot="dialog-header">
@@ -730,8 +740,8 @@ export function RelocateProjectDialog() {
             <button
               type="button"
               className="ks-modal-close-btn"
-              title="Close (Esc)"
-              aria-label="Close"
+              title={t("modal.close") + " (Esc)"}
+              aria-label={t("modal.close")}
               disabled={submitting}
               onClick={handleClose}
             >
@@ -740,13 +750,10 @@ export function RelocateProjectDialog() {
           </div>
 
           <div className="ks-relocate-target-well">
-            <div className="ks-relocate-target-head">
-              <span data-slot="badge-dot" className="ks-relocate-target-dot" />
-              <span id="relocate-proj-name" className="ks-relocate-target-name">
-                {project?.name || projectId || "project"}
-              </span>
-            </div>
-            <code id="relocate-proj-missing-path" className="ks-relocate-target-path">
+            <bdi id="relocate-proj-name" className="ks-proj-folder-name">
+              {project?.name || projectId || "project"}
+            </bdi>
+            <code id="relocate-proj-missing-path" className="ks-proj-folder-path" dir="ltr">
               {project?.root_path || ""}
             </code>
           </div>

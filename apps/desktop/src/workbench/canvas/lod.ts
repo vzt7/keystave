@@ -29,7 +29,7 @@ export function resetLodAlphaState() {
  * Resolves the 2D workflow card LOD tier from `zoom`, `restCardW`, and emphasis state (canvas.md §9.5):
  * - Highlighted, selected, hovered, or expanding (`expandMix > 0.01`) cards always return `"full"`.
  * - `screenWidth >= 120px`: `"full"` (ports, category band, 2-line preview, badges, footer).
- * - `48px <= screenWidth < 120px`: `"reduced"` (title row + status dot, no ports or footer badges).
+ * - `48px <= screenWidth < 120px`: `"reduced"` (title row, no ports or footer badges).
  * - `screenWidth < 48px`: `"minimal"` (rounded rect block + status colour only, no text).
  */
 export function resolve2DCardLodTier(
@@ -47,8 +47,8 @@ export function resolve2DCardLodTier(
 /**
  * Resolves the 3D node caption pill LOD tier from `zoom`, `nodeWeight`, and emphasis state (canvas.md §9.5):
  * - Highlighted, selected, hovered, or expanding (`expandMix > 0.01`) nodes always return `"full"`.
- * - `screenFontPx >= 7.0px`: `"full"` (pill + status dot + 1-line title + what-if badge).
- * - `5.0px <= screenFontPx < 7.0px`: `"reduced"` (compact pill + status dot + greyed bar placeholder, no text).
+ * - `screenFontPx >= 7.0px`: `"full"` (pill + 1-line title + what-if badge).
+ * - `5.0px <= screenFontPx < 7.0px`: `"reduced"` (compact pill + greyed bar placeholder, no text).
  * - `screenFontPx < 5.0px`: `"minimal"` (not drawn).
  */
 export function resolve3DCaptionLodTier(
@@ -89,8 +89,8 @@ export function resolveEdgeLodTier(
 /**
  * Resolves the territory caption LOD tier from `zoom` and focus/hover state (canvas.md §9.5):
  * - Focused, hovered, or dragged territories always return `"full"`.
- * - `zoom >= 0.55`: `"full"` (badge/dot + title + count badge + chronological time bands).
- * - `0.28 <= zoom < 0.55`: `"reduced"` (dot + title only, no count badge or time bands).
+ * - `zoom >= 0.55`: `"full"` (badge + title + count badge + chronological time bands).
+ * - `0.28 <= zoom < 0.55`: `"reduced"` (title only, no count badge or time bands).
  * - `zoom < 0.28`: `"minimal"` (not drawn).
  */
 export function resolveTerritoryCaptionLodTier(

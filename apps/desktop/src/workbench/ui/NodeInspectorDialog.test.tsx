@@ -351,6 +351,7 @@ test("NodeInspectorDialog edit mode reconstructs edges and layers delete/promote
     portal.querySelectorAll<HTMLElement>('#node-inspector-edges-list [data-edge-chip="true"]'),
   );
   expect(chips.length).toBe(2);
+  expect(chips.map((chip) => chip.firstElementChild?.textContent?.trim()).sort()).toEqual(["causes", "falsifies"]);
   expect(chips.some((c) => c.dataset.edgeNegative === "true" && c.textContent?.includes("#ou-301"))).toBe(true);
 
   // Removing a chip drops it immediately

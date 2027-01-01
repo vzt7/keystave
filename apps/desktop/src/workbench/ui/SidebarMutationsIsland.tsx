@@ -170,9 +170,6 @@ export function SidebarMutationsIsland({ container }: SidebarMutationsIslandProp
                   setSourceFilter(key);
                 }}
               >
-                {key === "external" && counts.external > 0 ? (
-                  <span className="mut-filter-dot" aria-hidden="true" />
-                ) : null}
                 <span>{label}</span>
                 <span className="mut-filter-count">{count}</span>
               </button>

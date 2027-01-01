@@ -30,7 +30,7 @@ Short forms of the rules every change keeps. The linked doc holds the details an
 ### UI
 16. No `window.prompt`, `window.confirm` or `window.alert`: use Base UI `Dialog` ([`dialog.tsx`](apps/desktop/src/components/ui/dialog.tsx) in `#ks-react-portal`; `.ks-modal-backdrop` / `.ks-modal-card` remain only for legacy/plugin fallback).
 17. No emoji in UI chrome; icons are `1.5px–1.8px` monochrome SVG strokes.
-18. No left-border highlights or left-edge indicator bars: chips, badges, pills, cards and active items have uniform 4-sided `1px` borders and `4.5px–5px` circular status dots ([DESIGN.md](DESIGN.md)).
+18. Never pair a decorative dot with UI text anywhere in the project, including badges, menus, canvas labels, generated markup and CSS pseudo-elements. Use clear wording or a meaningful line icon. Keep uniform 4-sided `1px` borders and no left-edge highlights ([DESIGN.md](DESIGN.md)).
 19. No CSS gradients in `#aeon-scrubber-dock` ([timeline-and-what-if.md](docs/modules/timeline-and-what-if.md)).
 20. The left sidebar keeps three separate full-height panels (`docs`, `entities`, `mutations`) switched by `#ks-ribbon` ([workbench-and-editor.md](docs/modules/workbench-and-editor.md)).
 21. The top bar switches `Canvas | Chat` (`#stage-toggle-canvas`, `#stage-toggle-agent` default); in canvas mode the right drawer (`#drawer-view-seg`: `助理 | 文档`) stays a real-width flex sibling with `temporary` and `pinned` modes and fixed dismissal rules; the editor gutter stays opaque and flush left ([workbench-and-editor.md](docs/modules/workbench-and-editor.md)).

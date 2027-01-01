@@ -256,7 +256,6 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
                       className="smb-badge"
                       data-extraction-state={sourceBanner.status.state}
                     >
-                      <span className="smb-ext-dot" aria-hidden="true" />
                       <Icon name="sourceNote" />
                       <span>{sourceBanner.bannerCopy}</span>
                     </span>
@@ -275,7 +274,6 @@ export function DocHeaderPropertiesIsland({ container }: DocHeaderPropertiesIsla
                       className={`smb-badge${provenanceBanner.readOnlyNewerFormat ? " is-newer-format" : ""}`}
                       data-structured-readonly="true"
                     >
-                      <span className="smb-ext-dot" aria-hidden="true" />
                       <Icon name="sourceNote" />
                       <span>{provenanceBanner.roBadgeText}</span>
                     </span>

@@ -753,27 +753,6 @@
     white-space: nowrap;
     flex-shrink: 0;
   }
-  .aeon-tick-date-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    white-space: nowrap;
-  }
-  .aeon-tick-pip {
-    width: 5px;
-    height: 5px;
-    background: #3F3F46;
-    transform: rotate(45deg);
-    flex-shrink: 0;
-    transition: background-color 0.16s ease, transform 0.16s var(--ease-spring);
-  }
-  .aeon-tick-item.passed .aeon-tick-pip { background: #A1A1AA; }
-  .aeon-tick-item.milestone-decision:not(.active) .aeon-tick-pip { background: #818CF8; }
-  .aeon-tick-item.milestone-falsified:not(.active) .aeon-tick-pip { background: #F43F5E; }
-  .aeon-tick-item.active .aeon-tick-pip {
-    background: #F59E0B;
-    transform: rotate(45deg) scale(1.25);
-  }
   .aeon-tick-date {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
@@ -783,6 +762,8 @@
     white-space: nowrap;
     transition: color var(--dur-interactive) ease;
   }
+  .aeon-tick-item.milestone-decision .aeon-tick-date { color: #a5b4fc; }
+  .aeon-tick-item.milestone-falsified .aeon-tick-date { color: #fda4af; }
   .aeon-tick-item.active .aeon-tick-date { color: var(--text-primary); }
   .aeon-tick-density {
     display: inline-flex;
@@ -832,9 +813,6 @@
     height: 100%;
     gap: 4px;
     margin-top: 2px;
-  }
-  .kinetic-track-wrap[data-timeline-lod="compact"] .aeon-tick-date-group {
-    gap: 4px;
   }
   .kinetic-track-wrap[data-timeline-lod="compact"] .aeon-tick-density {
     height: 10px;
@@ -988,19 +966,18 @@
     border: 1px solid #22211e;
     color: var(--text-muted);
   }
-  .tl-pop-neighbor-pill.pivot::before {
-    content: "";
-    width: 4.5px;
-    height: 4.5px;
-    border-radius: 50%;
-    background: #818CF8;
-    flex-shrink: 0;
-  }
   .tl-pop-neighbor-pill.current {
     background: #231B0A;
     border-color: rgba(217, 119, 6, 0.45);
     color: #FCD34D;
     font-weight: 600;
+  }
+  .tl-pop-neighbor-pill.pivot {
+    border-color: var(--border-strong);
+    font-weight: 600;
+  }
+  .tl-pop-neighbor-pill.pivot:not(.current) {
+    color: var(--text-primary);
   }
   .tl-pop-dense-hint {
     margin-top: 5px;
@@ -1178,15 +1155,6 @@
   .whatif-active-branch-pill.is-whatif {
     --status-chip-accent: var(--wi-active-accent, #A855F7);
   }
-  .wi-branch-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    display: inline-block;
-    flex-shrink: 0;
-  }
-  .wi-branch-dot.main { background: #10B981; }
-  .wi-branch-dot.whatif { background: #38BDF8; opacity: 0.45; transition: opacity 0.16s ease, transform 0.16s ease; }
   .whatif-transport-group .tl-transport-btn.active {
     background: #14141D;
     border-color: rgba(255, 255, 255, 0.08);
@@ -1197,11 +1165,6 @@
     background: #0C1924 !important;
     border-color: rgba(56, 189, 248, 0.42) !important;
     color: #BAE6FD !important;
-  }
-  .whatif-show-all-btn.active .wi-branch-dot.whatif,
-  .whatif-show-all-btn[data-show-all="true"] .wi-branch-dot.whatif {
-    opacity: 1;
-    transform: scale(1.15);
   }
   .whatif-new-btn {
     color: #7DD3FC;
@@ -1266,13 +1229,6 @@
     gap: 6px;
     min-width: 0;
     overflow: hidden;
-  }
-  .whatif-card-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--wi-branch-accent, #A855F7);
-    flex-shrink: 0;
   }
   .whatif-card-name {
     font-family: var(--font-mono);
@@ -1476,13 +1432,6 @@
     background: rgba(244, 63, 94, 0.12);
     border-color: rgba(244, 63, 94, 0.32);
     color: #fb7185;
-  }
-  .whatif-confirm-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: currentColor;
-    flex-shrink: 0;
   }
   .whatif-confirm-branch-tag {
     display: inline-flex;

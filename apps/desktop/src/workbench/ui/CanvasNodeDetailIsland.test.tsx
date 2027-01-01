@@ -539,6 +539,7 @@ test("Gliding hover peek avoids duplicating the inspected node, hides during ges
     expect(peek.getAttribute("data-visible")).toBe("true");
     expect(peek.getAttribute("data-peek-node")).toBe("c-201");
     expect(peek.textContent).toContain("Upstream reason 1");
+    expect(peek.querySelector(".ks-nd-dot")).toBeNull();
 
     // Starting a pan/orbit/zoom gesture immediately suppresses the transient hover peek while keeping the inspector open
     act(() => {
@@ -551,7 +552,7 @@ test("Gliding hover peek avoids duplicating the inspected node, hides during ges
     // Clicking the second multi-select tab switches focus smoothly to #o-405 (stale node shows review actions with tinted MingCute icons)
     fireEvent.click(tabs[1]!);
     expect(inspector.getAttribute("data-node-id")).toBe("o-405");
-    expect(inspector.querySelector(".ks-nd-action-dot")).toBeNull();
+    expect(inspector.querySelector(".ks-nd-dot, .ks-nd-action-dot, .ks-nd-wi-dot")).toBeNull();
     const revalidateBtn = inspector.querySelector('[data-nd-action="revalidate-stale"]')!;
     expect(revalidateBtn).not.toBeNull();
     expect(revalidateBtn.querySelector('.ks-nd-action-icon svg[data-mgc="mgc_check_line"]')).not.toBeNull();

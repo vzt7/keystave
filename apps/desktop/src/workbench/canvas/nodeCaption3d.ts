@@ -57,7 +57,7 @@ function resolveNodeCaptionDecorations(
 
 /**
  * De-noised floating micro-caption below a 3D node sculpture (Scheme 3):
- * - At rest (`expandMix -> 0.0`): ultra-clean pill capsule with status dot + concise 1-line title.
+ * - At rest (`expandMix -> 0.0`): ultra-clean pill capsule with concise 1-line title.
  * - On hover (`expandMix -> 1.0`): smoothly expands & cross-fades into the zoom-compensated
  *   (`computeAdaptiveDetailCardScale`) shared detail card, which grows from its `peek` tier into the
  *   `inspect` tier as `inspectMix -> 1.0` (see `detailCard/detailCardLayout.ts`).
@@ -153,7 +153,7 @@ export function drawNodeSandboxCaption3D(
       ctx.font = pillFont;
       shortLine = wrapCjkTextCached(ctx, item.node.content, maxRestTextW, 1)[0] ?? `#${cleanId}`;
       const textW = Math.min(maxRestTextW, ctx.measureText(shortLine).width);
-      pillW = Math.max(58, textW + 24 + avatarSlotW + wiBadgeExtraW + deco.badgesWidth);
+      pillW = Math.max(58, textW + 16 + avatarSlotW + wiBadgeExtraW + deco.badgesWidth);
     }
 
     // Whisper-quiet floating museum pill at rest (weighted by structural centrality, brightened under territory spotlight)
@@ -223,19 +223,11 @@ export function drawNodeSandboxCaption3D(
         });
       }
 
-      sharedCanvasCardPass2D.enqueueCircle({
-        cx: pillX + 9,
-        cy: pillY + pillH * 0.5,
-        r: 2.4 + nodeW * 1.35,
-        fillColor: accent,
-        alpha: baseAlpha,
-      });
-
       if (lodAlphas.fullAlpha < 0.99) {
         sharedCanvasCardPass2D.enqueueBox({
-          wx: pillX + 16,
+          wx: pillX + 8,
           wy: pillY + pillH * 0.5 - 2.1,
-          ww: Math.max(18, pillW - 24),
+          ww: Math.max(18, pillW - 16),
           wh: 4.2,
           radius: 2.1,
           fillColor: isDimmed ? "rgba(113, 113, 122, 0.35)" : "rgba(148, 163, 184, 0.38)",
@@ -247,7 +239,7 @@ export function drawNodeSandboxCaption3D(
         const fullAlpha = baseAlpha * lodAlphas.fullAlpha;
         if (showSpotlightAvatar && activeEntitySpotlightName) {
           sharedCanvasAvatarPass.enqueueAvatar(gl, {
-            wx: pillX + 15.5,
+            wx: pillX + 7.5,
             wy: pillY + (pillH - 14) * 0.5,
             size: 14,
             radius: 3.5,
@@ -267,7 +259,7 @@ export function drawNodeSandboxCaption3D(
           bucket,
         });
         sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
-          x: pillX + 16 + avatarSlotW - 1,
+          x: pillX + 8 + avatarSlotW - 1,
           y: pillY + pillH * 0.68 - fontSizePx,
           w: textLookup.logicalW,
           h: textLookup.logicalH,
@@ -409,20 +401,15 @@ export function drawNodeSandboxCaption3D(
       ctx.stroke();
     }
 
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.arc(pillX + 9, pillY + pillH * 0.5, 2.4 + nodeW * 1.35, 0, Math.PI * 2);
-    ctx.fill();
-
     if (lodAlphas.fullAlpha < 0.99) {
       ctx.save();
       ctx.globalAlpha *= 1.0 - lodAlphas.fullAlpha;
       ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.35)" : "rgba(148, 163, 184, 0.38)";
       drawRoundedRect(
         ctx,
-        pillX + 16,
+        pillX + 8,
         pillY + pillH * 0.5 - 2.1,
-        Math.max(18, pillW - 24),
+        Math.max(18, pillW - 16),
         4.2,
         2.1,
       );
@@ -438,7 +425,7 @@ export function drawNodeSandboxCaption3D(
           ctx,
           activeProjectId,
           activeEntitySpotlightName,
-          pillX + 15.5,
+          pillX + 7.5,
           pillY + (pillH - 14) * 0.5,
           14,
           {
@@ -453,7 +440,7 @@ export function drawNodeSandboxCaption3D(
         : item.effectiveStatus === "falsified"
           ? "#94A3B8"
           : `rgba(248, 250, 252, ${(0.84 + nodeW * 0.16).toFixed(3)})`;
-      ctx.fillText(shortLine, pillX + 16 + avatarSlotW, pillY + pillH * 0.68);
+      ctx.fillText(shortLine, pillX + 8 + avatarSlotW, pillY + pillH * 0.68);
 
       if (isWhatIfNode && wiToken) {
         const wiW = 46;
@@ -518,7 +505,7 @@ export function drawNodeSandboxCaption3D(
   ctx.font = `${nodeW > 0.55 ? 600 : 500} ${(10.3 + nodeW * 0.8).toFixed(1)}px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const shortLine = wrapCjkTextCached(ctx, item.node.content, maxRestTextW, 1)[0] ?? `#${cleanId}`;
   const textW = Math.min(maxRestTextW, ctx.measureText(shortLine).width);
-  const pillW = Math.max(58, textW + 24 + expandAvatarSlotW + wiBadgeExtraW + expandDeco.badgesWidth);
+  const pillW = Math.max(58, textW + 16 + expandAvatarSlotW + wiBadgeExtraW + expandDeco.badgesWidth);
 
   // Shared peek / inspect detail card (fixed logical width, so expanding never re-wraps text)
   const card = resolveNodeDetailCard(ctx, item.node, item.effectiveStatus, pivotBranches);
@@ -599,16 +586,12 @@ export function drawNodeSandboxCaption3D(
   if (smoothExpand < 0.45) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, 1 - smoothExpand * 2.3);
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.arc(curX + 9, curY + 10.5, 2.6, 0, Math.PI * 2);
-    ctx.fill();
     if (showSpotlightAvatar && activeEntitySpotlightName) {
       drawEntityAvatar2D(
         ctx,
         activeProjectId,
         activeEntitySpotlightName,
-        curX + 15.5,
+        curX + 7.5,
         curY + (21 - 14) * 0.5,
         14,
         {
@@ -620,7 +603,7 @@ export function drawNodeSandboxCaption3D(
     }
     ctx.fillStyle = "rgba(248, 250, 252, 0.92)";
     ctx.font = `500 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-    ctx.fillText(shortLine, curX + 16 + expandAvatarSlotW, curY + 14.2);
+    ctx.fillText(shortLine, curX + 8 + expandAvatarSlotW, curY + 14.2);
     ctx.restore();
   }
 

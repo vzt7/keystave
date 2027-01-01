@@ -148,10 +148,6 @@ export function EntityAvatarPickerDialog() {
               <div className="ks-avatar-picker-preview-meta">
                 <div className="ks-avatar-picker-entity-name">@{cleanEntity}</div>
                 <div className="ks-avatar-picker-preview-sub">
-                  <span
-                    className={`ks-avatar-picker-status-dot${resolvedDraft.isCustom ? " is-custom" : ""}`}
-                    aria-hidden="true"
-                  />
                   <span>
                     {draftStyleLabel}
                     {lang === "zh" ? "（" : " ("}

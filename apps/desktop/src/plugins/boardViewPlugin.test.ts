@@ -447,7 +447,7 @@ test("ext.board-view renders document columns/cards, tokens, workbench linkages,
     const headerCounts = Array.from(cols[0].querySelectorAll(".ks-board-count-pill")).map((el) => el.textContent);
     assert.deepEqual(headerCounts, ["3", "1", "1"], "col 1 shows total 3, stale 1, falsified 1");
 
-    // 2. Card anatomy: layer dot color, status dot/color, max 3 @entities, @SRC count, literal textContent
+    // 2. Card anatomy: node type and status colors, max 3 @entities, @SRC count, literal textContent
     const d1El = col1Cards[2];
     assert.equal(d1El.dataset.status, "stale");
     assert.equal(d1El.querySelectorAll(".ks-board-chip").length, 3, "caps inline entity chips at 3");
@@ -457,7 +457,13 @@ test("ext.board-view renders document columns/cards, tokens, workbench linkages,
     assert.equal(n1El.dataset.status, "falsified");
     assert.equal(n1El.querySelectorAll("img").length, 0, "HTML inside node content must not parse");
     assert.ok(n1El.querySelector(".ks-board-card-body")?.textContent?.includes("<img src=x"));
-    assert.equal(col1Cards[0].querySelector(".ks-board-dot")?.getAttribute("style")?.includes("#A29F9B") || (col1Cards[0].querySelector(".ks-board-dot") as HTMLElement).style.background !== "", true);
+    assert.equal(cols[0].querySelector(".ks-board-dot, .ks-board-count-dot, .ks-board-tier-dot"), null);
+    assert.ok(col1Cards[0].querySelector<HTMLElement>(".ks-board-type")?.style.getPropertyValue("--board-type"));
+    for (const status of ["stale", "falsified"]) {
+      const target = cols[0].querySelector(`[data-jump-status="${status}"]`);
+      assert.ok(target?.querySelector("svg"));
+      assert.match(target?.getAttribute("aria-label") ?? "", /\(1\)/);
+    }
     assert.equal(NODE_CLASS_COLORS.evidence, "#A29F9B");
 
     // 3. Risk Radar decorator badge/border & spotlight linkage
@@ -1254,7 +1260,7 @@ test("ext.board-view matches @entity boundaries strictly, pulses branch-specific
     for (const cb of changeListeners) {
       cb({ state: api.getState(), graphChanged: false, themeChanged: true });
     }
-    assert.equal(badgeBefore.style.getPropertyValue("--status-chip-accent"), staleHex, "the dot follows the canvas theme");
+    assert.equal(badgeBefore.style.getPropertyValue("--status-chip-accent"), staleHex, "the label follows the canvas theme");
     assert.equal(badgeBefore.style.color, "");
     assert.equal(badgeBefore.style.borderColor, "");
   } finally {

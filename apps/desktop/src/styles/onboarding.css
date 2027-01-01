@@ -7,7 +7,6 @@
   --onb-motion-fast: 0.2s;
   --onb-motion-slow: 0.48s;
   --onb-ease-spatial: cubic-bezier(0.22, 1, 0.36, 1);
-  --onb-pulse-anim: ksOnbPulse 1.15s ease-in-out infinite;
   --onb-spin-anim: ksOnbSpin 0.8s linear infinite;
 }
 
@@ -16,7 +15,6 @@
     --onb-motion-dur: 0.001ms;
     --onb-motion-fast: 0.001ms;
     --onb-motion-slow: 0.001ms;
-    --onb-pulse-anim: none;
     --onb-spin-anim: none;
   }
 }
@@ -95,18 +93,6 @@
   to {
     opacity: 1;
     transform: scale(1);
-  }
-}
-
-@keyframes ksOnbPulse {
-  0%,
-  100% {
-    opacity: 0.35;
-    transform: scale(0.88);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.18);
   }
 }
 
@@ -1627,40 +1613,20 @@
   display: none;
 }
 
-.ks-onb-status-line::before {
-  content: "";
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-right: 6px;
-  vertical-align: 0.14em;
-  border-radius: 50%;
-  background: #52525b;
-}
-
-.ks-onb-status-line[data-state="pending"]::before {
-  background: #faf9f5;
-  animation: var(--onb-pulse-anim);
+.ks-onb-status-line[data-state="pending"] {
+  color: var(--text-primary);
 }
 
 .ks-onb-status-line[data-state="ok"] {
   color: #d4d4df;
 }
 
-.ks-onb-status-line[data-state="ok"]::before {
-  background: #10b981;
-}
-
-.ks-onb-status-line[data-state="warn"]::before {
-  background: #fb923c;
+.ks-onb-status-line[data-state="warn"] {
+  color: #fdba74;
 }
 
 .ks-onb-status-line[data-state="error"] {
   color: #fda4af;
-}
-
-.ks-onb-status-line[data-state="error"]::before {
-  background: #f43f5e;
 }
 
 /* ── Unified Recessed Permission Segment Bar ── */

@@ -120,9 +120,13 @@ export function TimelineOverlaysIsland({ dockSheetHost }: TimelineOverlaysIsland
                             {denseNeighbors.map((n) => (
                               <span
                                 key={n.idx}
+                                aria-current={n.isCurrent ? "date" : undefined}
                                 className={`tl-pop-neighbor-pill${n.isCurrent ? " current" : ""}${n.isPivot ? " pivot" : ""}`}
                               >
                                 {n.label}
+                                {n.isPivot ? (
+                                  <span className="ks-sr-only">{zh ? " 关键拐点" : " Pivot"}</span>
+                                ) : null}
                               </span>
                             ))}
                           </div>

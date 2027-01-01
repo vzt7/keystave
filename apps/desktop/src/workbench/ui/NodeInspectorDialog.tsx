@@ -775,12 +775,6 @@ const InspectorEdges = memo(function InspectorEdges({
                     : "border-border bg-card text-foreground",
                 )}
               >
-                <span
-                  className={cn(
-                    "size-[4.5px] shrink-0 rounded-full",
-                    isNegative ? "bg-[#f43f5e]" : "bg-[#45bf82]",
-                  )}
-                />
                 <span className="font-mono text-[11px] font-medium">
                   {edge.relation}
                 </span>

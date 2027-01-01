@@ -1058,7 +1058,7 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
           `${startIdx + localIdx}:${pt.date ?? "LIVE"}:${pt.label}:${lodTier === "full" ? pt.summary : ""}:${pt.factCount}:${pt.noteCount}:${pt.decisionCount}:${pt.falsifiedCount}`,
       )
       .join("|");
-    const rulerSignature = `${lodTier}|${isZoomed ? `${wb.timelineZoom.toFixed(4)}:${wb.timelinePanRatio.toFixed(5)}` : "1x"}|${startIdx}-${endIdx}|${pointsSliceSig}`;
+    const rulerSignature = `${wb.currentLang}|${lodTier}|${isZoomed ? `${wb.timelineZoom.toFixed(4)}:${wb.timelinePanRatio.toFixed(5)}` : "1x"}|${startIdx}-${endIdx}|${pointsSliceSig}`;
 
     rulerEl.dataset.renderedMode = lodTier;
     if (isZoomed) {
@@ -1082,12 +1082,13 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
         const nH = Math.min(9, 2 + pt.noteCount * 2);
         const dH = Math.min(9, 2 + pt.decisionCount * 2);
         const xH = pt.falsifiedCount > 0 ? Math.min(9, 3 + pt.falsifiedCount * 2) : 0;
-        const milestoneClass =
-          pt.date !== null && pt.falsifiedCount > 0
-            ? "milestone-falsified"
-            : pt.date !== null && pt.decisionCount > 0
-              ? "milestone-decision"
-              : "";
+        const milestone = pt.date === null ? null
+          : pt.falsifiedCount > 0 ? "falsified"
+          : pt.decisionCount > 0 ? "decision" : null;
+        const milestoneClass = milestone ? `milestone-${milestone}` : "";
+        const milestoneLabel = milestone
+          ? `<span class="ks-sr-only"> ${escapeHtml(t(milestone === "falsified" ? "legend.falsified" : "legend.class.decision"))}</span>`
+          : "";
         const posStyle = isZoomed
           ? (() => {
               const g = computeTimelineViewportCellGeometryPct(
@@ -1103,10 +1104,7 @@ export function renderAeonTimelineRuler(activeScrubberDate: string | null) {
         itemsHtml.push(`<div class="aeon-tick-item ${isSelected ? "active" : ""} ${isPassed ? "passed" : ""} ${isHovered ? "hovered" : ""} ${milestoneClass}" data-tick-idx="${idx}"${posStyle}>
           <div class="aeon-vernier-subticks"><i></i><i></i><i></i><i></i><i></i></div>
           <div class="aeon-tick-top-row">
-            <div class="aeon-tick-date-group">
-              <div class="aeon-tick-pip"></div>
-              <div class="aeon-tick-date">${escapeHtml(pt.label)}</div>
-            </div>
+            <div class="aeon-tick-date">${escapeHtml(pt.label)}${milestoneLabel}</div>
             <div class="aeon-tick-density">
               <span class="density-bar fact" style="height:${fH}px"></span>
               <span class="density-bar note" style="height:${nH}px"></span>

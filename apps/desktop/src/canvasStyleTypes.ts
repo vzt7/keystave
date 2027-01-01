@@ -10,7 +10,7 @@ export interface CanvasThemeTokens {
   readonly "canvas.ground": string;
   /** Dots of the 2D canvas grid (drawn opaque on `canvas.ground`). */
   readonly "canvas.grid": string;
-  /** Active mainline nodes, positive edges and territory dots. */
+  /** Active mainline nodes and positive edges. */
   readonly "accent.primary": string;
   /** Inner glow / crown highlight of the Canvas2D fallback node meshes. */
   readonly "accent.core": string;
@@ -30,7 +30,7 @@ export interface CanvasThemeTokens {
   readonly "caption.pillFill": string;
   /** Resting 3D node caption pill outline; `null` uses the weight-scaled white hairline. */
   readonly "caption.pillStroke": string | null;
-  /** Principle-tier marks: territory label, tint and 3D caption dot. */
+  /** Principle territory label and tint. */
   readonly "tier.principle": string;
   /** 2D card and territory text, from strongest to faintest (contrast-checked on `surface.card`). */
   readonly "ink.primary": string;

@@ -317,7 +317,9 @@ test("WhatIfStepDialog supports appending and editing counterfactual steps via u
   const modal = portal.querySelector<HTMLElement>("#whatif-step-modal");
   expect(modal).not.toBeNull();
   expect(modal?.dataset.whatifStepDialog).toBe("true");
-  expect(document.getElementById("whatif-step-branch-pill")?.textContent).toContain("Alt Pricing");
+  const branch = document.getElementById("whatif-step-branch-pill")!;
+  expect(branch.firstElementChild?.textContent).toBe("Alt Pricing");
+  expect(branch.textContent).toContain("what-if/alt-pricing");
   expect((document.getElementById("whatif-step-content-input") as HTMLTextAreaElement).value).toBe(
     "Keep legacy tier with usage add-on",
   );
@@ -537,6 +539,8 @@ test("EditWhatIfMetaDialog updates branch title and hypothesis via update_what_i
 
   const modal = portal.querySelector<HTMLElement>("#edit-whatif-meta-modal");
   expect(modal).not.toBeNull();
+  expect(modal?.textContent).toContain("what-if/alt-pricing");
+  expect(modal?.querySelector("span.rounded-full:empty")).toBeNull();
   const titleInput = document.getElementById("whatif-edit-title-input") as HTMLInputElement;
   expect(titleInput.value).toBe("Alt Pricing");
   fireEvent.change(titleInput, { target: { value: "Usage-Based Pricing Plan B" } });
@@ -638,6 +642,8 @@ test("WhatIfConfirmDialog previews added steps, falsified/stale counts, target f
 
   const modal = portal.querySelector<HTMLElement>("#whatif-impact-confirm-modal")!;
   expect(modal).not.toBeNull();
+  expect(modal.textContent).toContain("Alt Pricing");
+  expect(modal.querySelector("span.rounded-full:empty")).toBeNull();
   expect(document.getElementById("whatif-impact-target-path")?.textContent).toContain("cases/c1.md");
   expect(modal.querySelector('[data-impact-pill="falsified"]')).not.toBeNull();
   expect(modal.querySelector('[data-impact-pill="stale"]')).not.toBeNull();

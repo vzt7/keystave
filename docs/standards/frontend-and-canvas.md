@@ -18,7 +18,7 @@
    - Actions that can outlive a snapshot capture their [write origin](ipc-and-mcp-contracts.md#project-write-isolation) when opened. A project, root or branch change invalidates pending confirmations. Failed writes cannot update the visible card as if the host accepted them.
 5. **Acyclic module graph.** Lower layers (pure models → state → core → canvas → panels → orchestration) never import upward; upward calls route through [`workbench/core/hooks.ts`](../../apps/desktop/src/workbench/core/hooks.ts), guarded across `.ts` and `.tsx` by `reactHouseRules.test.ts`.
 6. **UI, localization & date baseline.**
-   - Base UI `Dialog` in `#ks-react-portal` (never `window.alert`/`confirm`/`prompt`); no inline `on*=` or `eval` ([PIT-24](../lessons/pitfalls.md)); no emoji; uniform 4-sided `1px` borders with circular status dots and zero left-border highlights ([`DESIGN.md`](../../DESIGN.md)).
+   - Base UI `Dialog` in `#ks-react-portal` (never `window.alert`/`confirm`/`prompt`); no inline `on*=` or `eval` ([PIT-24](../lessons/pitfalls.md)); no emoji; uniform 4-sided `1px` borders, no dots beside text and no left-border highlights ([`DESIGN.md`](../../DESIGN.md)).
    - Every visible string is localized across `i18nZh.ts` and `i18nEn.ts`; every HUD-generated date uses `localDateString()` (`src/lib/localDate.ts`), never UTC `toISOString()`; runtime code never falls back to starter-sample IDs ([PIT-35, PIT-37](../lessons/pitfalls.md)).
 
 ---
@@ -59,15 +59,16 @@ The floating inspector, hover previews, tooltips and relation rows share a lazy 
 
 [`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts) supplies the same semantic colors to the 2D badges, 3D models, selection backlights, legend and positive edge endpoints across themes. Status accents (`falsified` rose `#F43F5E`, `stale` amber `#F59E0B`) take priority over what-if branch accents, then active mainline colors.
 
-| Class | Accent | 2D badge |
-| :--- | :--- | :--- |
-| `evidence` | Warm grey `#A29F9B` | Solid |
-| `claim` | Cyan `#53BFD3` | Solid |
-| `question` | Lavender `#BC91EC` | Inner-dot ring |
-| `option` / `outcome` | Blue `#729ADB` | Hollow ring / bullseye |
-| `decision` | Pale steel `#C1CFE0` | Solid |
-| `principle` / `goal` | Ivory `#F3E6BD` | Solid / bullseye |
-| `unclassified` | `ink.muted` | Hollow ring |
+2D cards use colored class text. The legend pairs each label with its semantic icon, including a clock for stale nodes and a broken link for falsified nodes.
+
+| Class | Accent | Legend icon |
+| --- | --- | --- |
+| `evidence` | Warm grey `#A29F9B` | Document |
+| `claim` | Cyan `#53BFD3` | Speech bubble |
+| `question` | Lavender `#BC91EC` | Search |
+| `option` / `outcome` | Blue `#729ADB` | Layers / activity |
+| `decision` | Pale steel `#C1CFE0` | Checklist |
+| `principle` / `goal` | Ivory `#F3E6BD` | Scales / target |
 
 `maturity: "draft"` softens 2D card alpha while keeping solid borders (dashes remain exclusive to negative edges and what-if). `#canvas-help-popover` switches `Legend` and `Controls & Keys` tabs with a sliding underline indicator and derives its legend directly from `NODE_CLASS_COLORS` and `resolveEdgeRelationStyle` (`canvasLegendModel.ts`).
 

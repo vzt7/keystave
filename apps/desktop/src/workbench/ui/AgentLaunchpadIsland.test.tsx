@@ -125,7 +125,9 @@ test("AgentLaunchpadIsland renders single-column tabs, auto-selects MCP when con
   expect(document.getElementById("agent-launchpad-tab-builtin")?.getAttribute("aria-selected")).toBe("false");
   expect(document.getElementById("agent-launchpad-mcp-card")?.hidden).toBe(false);
   expect(document.getElementById("agent-launchpad-builtin-card")?.hidden).toBe(true);
-  expect(document.querySelector('[data-mcp-connected-dot="true"]')).not.toBeNull();
+  const mcpStatus = document.getElementById("agent-launchpad-mcp-status")!;
+  expect(mcpStatus.textContent).toContain("cursor");
+  expect(document.getElementById("agent-launchpad-tab-mcp")?.getAttribute("aria-description")).toBe(mcpStatus.textContent);
   expect(document.getElementById("agent-launchpad-mcp-status")?.classList.contains("is-connected")).toBe(true);
   expect(
     document.getElementById("agent-copy-onboard-prompt-btn")?.classList.contains("ks-modal-submit-btn"),
@@ -215,7 +217,7 @@ test("launchpad defaults to built-in when MCP is idle, highlights copy prompt/co
   expect(document.getElementById("agent-launchpad-tab-builtin")?.getAttribute("aria-selected")).toBe("true");
   expect(document.getElementById("agent-launchpad-builtin-card")?.hidden).toBe(false);
   expect(document.getElementById("agent-launchpad-mcp-card")?.hidden).toBe(true);
-  expect(document.querySelector('[data-mcp-connected-dot="true"]')).toBeNull();
+  expect(document.getElementById("agent-launchpad-tab-mcp")?.getAttribute("aria-description")).toBe("等待连接");
 
   // While un-connected, the MCP copy prompt/command button is the ivory primary CTA and onboarding prompt is secondary
   expect(

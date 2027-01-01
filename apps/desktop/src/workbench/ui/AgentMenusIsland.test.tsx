@@ -132,7 +132,7 @@ beforeEach(() => {
 
   document.body.innerHTML = `
     <div id="agent-conversation-bar">
-      <button type="button" class="ap-conv-switcher" id="agent-conversations-btn"><span id="agent-conversation-title">新对话</span></button>
+      <button type="button" class="ap-conv-switcher" id="agent-conversations-btn"><span id="agent-conversation-title">新对话</span><span id="agent-conversation-activity" hidden></span></button>
     </div>
     <div id="agent-chat-feed"></div>
     <button type="button" class="ap-model-pill" id="agent-model-pill">
@@ -200,6 +200,7 @@ test("AgentMenusIsland renders conversation search/2-click delete and model swit
   const menuEl = document.querySelector("#ks-react-portal #agent-conversation-menu");
   expect(menuEl).not.toBeNull();
   expect(menuEl?.querySelectorAll(".ap-conv-item").length).toBe(3);
+  expect(menuEl?.querySelector('[aria-current="true"] .ap-conv-title')?.textContent).toBe("Latency Analysis");
   expect(menuEl?.querySelector('[data-conv-id="c-2"]')?.getAttribute("data-conv-busy")).toBe("true");
   expect(menuEl?.querySelector('[data-conv-id="c-2"] .ap-conv-time')?.textContent).toBe("正在回答");
   expect(menuEl?.querySelector('[data-conv-id="c-3"]')?.getAttribute("data-conv-confirm")).toBe("true");
@@ -281,6 +282,9 @@ test("background streaming deltas, confirmations, and final replies stay isolate
     keyA,
   );
   expect(document.getElementById("agent-conversations-btn")?.getAttribute("data-bg-confirm")).toBe("true");
+  const activity = document.getElementById("agent-conversation-activity")!;
+  expect(activity.hidden).toBe(false);
+  expect(activity.textContent).toBe("待确认");
   expect(wb.agentChatHistory.some((m) => m.id === "m-a")).toBe(false);
   expect(wb.agentChatHistory.find((m) => m.id === "m-b")?.markdownBody).toBe("B 正在流式输出");
 
@@ -302,6 +306,8 @@ test("background streaming deltas, confirmations, and final replies stay isolate
   flushStreamPatchesForTest();
   expect(agentStore.getState().pendingApproval).toBeNull();
   expect(document.getElementById("agent-conversations-btn")?.getAttribute("data-bg-confirm")).toBe("false");
+  expect(activity.hidden).toBe(true);
+  expect(activity.textContent).toBe("");
 
   replaceAgentMessage("m-a", { role: "agent", htmlBody: "", markdownBody: "A 最终回答", streaming: false }, keyA);
   await switchAgentConversation(convB);

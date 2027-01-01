@@ -440,7 +440,7 @@ export function drawWorkflowTerritories2D(
           ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
           const fittedTick = truncateTextToWidth(ctx, band.label, tickLabelMaxW);
           const tickTextW = ctx.measureText(fittedTick).width;
-          const pillW = Math.min(bw - 8, Math.ceil(tickTextW + 18));
+          const pillW = Math.min(bw - 8, Math.ceil(tickTextW + 12));
           const pillH = 15;
           const pillX = Math.max(band.minX + 4, band.maxX - pillW - 5);
           const pillY = Math.max(bandTopY + 4, bandBottomY - pillH - 4);
@@ -451,17 +451,12 @@ export function drawWorkflowTerritories2D(
           drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 4);
           ctx.fill();
 
-          ctx.fillStyle = band.isUndated ? "#71717A" : accentHex;
-          ctx.beginPath();
-          ctx.arc(pillX + 6, pillY + 7.5, 2.2, 0, Math.PI * 2);
-          ctx.fill();
-
           ctx.fillStyle = isOtherDoc
             ? "#64748B"
             : band.isUndated
               ? tokens["ink.faint"]
               : tokens["ink.muted"];
-          ctx.fillText(fittedTick, pillX + 11.5, pillY + 10.8);
+          ctx.fillText(fittedTick, pillX + 6, pillY + 10.8);
         }
         ctx.restore();
       }
@@ -501,7 +496,7 @@ export function drawWorkflowTerritories2D(
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Swimlane Header Bar aligned with 2D Territory Header Typography (`[● WHAT-IF]` + `Plus Jakarta Sans` Title + Right Meta)
+        // Swimlane Header Bar aligned with 2D Territory Header Typography (`[WHAT-IF]` + `Plus Jakarta Sans` Title + Right Meta)
         const laneHdrX = lx + 6;
         const laneHdrY = ly + 5;
         const laneHdrW = Math.max(80, lw - 12);
@@ -517,10 +512,10 @@ export function drawWorkflowTerritories2D(
         ctx.rect(laneHdrX + 2, laneHdrY, laneHdrW - 4, laneHdrH);
         ctx.clip();
 
-        // 1) Compact Left `[● WHAT-IF]` Badge Pill (borderless tinted pill matching CASE/PRINCIPLE)
+        // 1) Compact Left `[WHAT-IF]` Badge Pill (borderless tinted pill matching CASE/PRINCIPLE)
         const laneBadgeLabel = "WHAT-IF";
         ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
-        const laneBadgeW = ctx.measureText(laneBadgeLabel).width + 19;
+        const laneBadgeW = ctx.measureText(laneBadgeLabel).width + 12;
         ctx.fillStyle = isOtherDoc
           ? "rgba(148, 163, 184, 0.08)"
           : isLaneHovered
@@ -529,13 +524,8 @@ export function drawWorkflowTerritories2D(
         drawRoundedRect(ctx, laneHdrX + 4, laneHdrY + 4, laneBadgeW, 16, 4);
         ctx.fill();
 
-        ctx.fillStyle = isOtherDoc ? "#64748B" : wiToken.accentHex;
-        ctx.beginPath();
-        ctx.arc(laneHdrX + 10.5, laneHdrY + 12, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-
         ctx.fillStyle = isOtherDoc ? "#64748B" : isLaneHovered ? "#FFFFFF" : wiToken.textHex;
-        ctx.fillText(laneBadgeLabel, laneHdrX + 16.5, laneHdrY + 15);
+        ctx.fillText(laneBadgeLabel, laneHdrX + 10, laneHdrY + 15);
 
         // 2) Right Metadata (`#<pivot> (<N>N)` or `<N>N`)
         const pivotClean = wiDetail?.pivot_node_id?.replace(/^#/, "");

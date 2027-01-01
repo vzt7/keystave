@@ -232,7 +232,7 @@ export function SettingsDialog() {
   const byokScopeTab = useStore(byokSettingsStore, (s) => s.scopeTab);
   const unsavedScope = useStore(byokSettingsStore, unsavedByokScope);
   const updatePhase = useStore(appUpdateStore, (s) => s.state.phase);
-  const showUpdateDot = shouldShowRibbonUpdateDot(updatePhase);
+  const showUpdateStatus = shouldShowRibbonUpdateDot(updatePhase);
   // Subscribe to plugin registry updates so plugin `canvas.layout` algorithms refresh automatically.
   useStore(pluginsSettingsStore, (s) => s.revision);
 
@@ -363,16 +363,17 @@ export function SettingsDialog() {
                     className={`ks-settings-nav-btn${activeTab === tab.id ? " active" : ""}`}
                     data-slot="tabs-trigger"
                     data-settings-tab={tab.id}
+                    aria-describedby={tab.id === "about" && showUpdateStatus ? "settings-update-status-text" : undefined}
                     onClick={() => setActiveSettingsTab(tab.id)}
                   >
                     <TabIcon id={tab.id} />
                     <span>{t(tab.labelKey)}</span>
-                    {tab.id === "about" && showUpdateDot ? (
-                      <span
-                        className="ks-settings-nav-dot"
-                        id="settings-about-update-dot"
-                        data-update-tone={updatePhase === "installed" ? "installed" : "available"}
-                        aria-hidden="true"
+                    {tab.id === "about" && showUpdateStatus ? (
+                      <Icon
+                        name={updatePhase === "installed" ? "check" : "sync"}
+                        id="settings-about-update"
+                        className="ks-settings-nav-update"
+                        data-update-state={updatePhase}
                       />
                     ) : null}
                   </button>

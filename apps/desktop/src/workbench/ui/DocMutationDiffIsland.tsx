@@ -71,7 +71,6 @@ export function DocMutationDiffIsland({ container }: DocMutationDiffIslandProps 
         <div className="doc-diff-title-col">
           <div className="doc-diff-badge-row">
             <span className="doc-diff-mode-pill">
-              <i className="doc-diff-dot" />
               <span>{t("diff.badge")}</span>
             </span>
             <span className="doc-diff-channel-pill" id="diff-mut-channel">

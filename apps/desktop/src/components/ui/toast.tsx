@@ -90,18 +90,7 @@ function ToastBadge({
   type?: string
   className?: string
 }) {
-  const dotClass =
-    type === "error"
-      ? "bg-[#f43f5e]"
-      : type === "warning"
-        ? "bg-[#f59e0b]"
-        : type === "success"
-          ? "bg-[#10b981]"
-          : type === "info"
-            ? "bg-[#38bdf8]"
-            : null
-
-  if (!badge && !dotClass && type !== "loading") {
+  if (!badge && type !== "loading") {
     return null
   }
 
@@ -111,17 +100,12 @@ function ToastBadge({
       data-tone={type ?? "default"}
       className={cn(
         "inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-border bg-input px-1.5 py-0.5 font-mono text-[11px] leading-tight font-medium whitespace-nowrap text-foreground",
+        "data-[tone=error]:text-rose-300 data-[tone=warning]:text-amber-200",
         className
       )}
     >
       {type === "loading" ? (
         <Icon name="sync" className="size-3 animate-spin text-muted-foreground" />
-      ) : dotClass ? (
-        <i
-          data-slot="toast-dot"
-          aria-hidden="true"
-          className={cn("inline-block size-[4.5px] shrink-0 rounded-full", dotClass)}
-        />
       ) : null}
       {badge ? <span>{badge}</span> : null}
     </span>

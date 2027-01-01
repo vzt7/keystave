@@ -187,6 +187,7 @@ export interface SidebarListItemSpec {
   subtitle?: string;
   metaRight?: string;
   badgeText?: string;
+  /** Legacy tone for the label and canvas pulse. */
   statusDot?: "active" | "stale" | "falsified" | "info" | "neutral";
   /** Declarative bidirectional canvas linkage */
   canvasLink?: {

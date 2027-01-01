@@ -135,8 +135,7 @@ describe("semantic class & hue family colors", () => {
     assert.ok(chroma(NODE_CLASS_COLORS.evidence) < 0.01);
     assert.ok(deltaE(NODE_CLASS_COLORS.decision, NODE_CLASS_COLORS.option) >= 0.15);
     assert.ok(deltaE(NODE_CLASS_COLORS.principle, STALE) >= 0.15);
-    assert.notEqual(CANVAS_LEGEND_CLASS_ITEMS.find((item) => item.cls === "option")?.dotVariant,
-      CANVAS_LEGEND_CLASS_ITEMS.find((item) => item.cls === "outcome")?.dotVariant);
+    assert.equal(new Set(CANVAS_LEGEND_CLASS_ITEMS.map((item) => item.icon)).size, 8);
   });
 
   it("keeps principle territory trim clear of the stale amber in every slab module", () => {
@@ -661,7 +660,7 @@ describe("canvas legend (#canvas-help-popover)", () => {
     assert.ok(island.includes("data-i18n={item.labelKey}"));
   });
 
-  it("shows the fixed status colors, a dashed what-if mark and no single 'active' color", () => {
+  it("shows the fixed status colors, a branch icon for what-if and no single 'active' color", () => {
     assert.equal(CANVAS_LEGEND_STATUS_COLORS.stale, STALE);
     assert.equal(CANVAS_LEGEND_STATUS_COLORS.falsified, FALSIFIED);
     assert.ok(island.includes('data-legend-status="stale"'));

@@ -673,7 +673,7 @@ test("single shared hover pill glides continuously across the divider between pr
 });
 
 test.each([false, true])("explicit picker submit repairs a legacy path or reopens a moved project (moved=%s)", async (moved) => {
-  const path = "/Users/alice/Legacy";
+  const path = moved ? String.raw`C:\Research\旧目录\Legacy` : "/Users/alice/Legacy";
   const snapshot = {
     projects: [{ project_id: "old-id", root_path: moved ? "/old" : path, name: "Notes", path_missing: moved }],
   } as RuntimeSnapshot;
@@ -703,11 +703,15 @@ test.each([false, true])("explicit picker submit repairs a legacy path or reopen
   const relocate = ["relocate_project_directory", { project_id: "old-id", new_path: path, reopen: true }];
   expect(document.querySelector("#create-project-modal .ks-modal-title")?.textContent)
     .toBe(moved ? "重新定位项目" : "打开已有项目");
-  expect(document.querySelector("#create-project-modal .ks-sr-only")?.textContent)
-    .toBe(document.getElementById("new-proj-detect-banner")?.textContent);
+  const modal = document.getElementById("create-project-modal")!;
+  expect(modal.querySelector(".ks-modal-subtitle [role=status]")).toBe(document.getElementById("new-proj-detect-banner"));
+  expect(modal.querySelector(".ks-proj-folder-name")?.textContent).toBe("Legacy");
+  expect(modal.querySelector("#new-proj-path-display")?.textContent).toBe(path);
+  expect(modal.querySelector("#new-proj-folder-bar svg, .ks-proj-detect-dot")).toBeNull();
   if (moved) {
     expect(document.getElementById("create-project-submit-label")?.textContent).toBe("重新定位并打开");
-    expect(document.getElementById("new-proj-detect-banner")?.textContent).toContain("原项目");
+    expect(document.getElementById("new-proj-detect-banner")?.textContent).toContain("Notes");
+    expect(document.getElementById("new-proj-detect-banner")?.textContent).toContain("项目 ID 保持不变");
     await act(async () => { fireEvent.submit(document.getElementById("create-project-form")!); });
     expect(isModalOpen()).toBe(true);
     expect(calls).toEqual([relocate]);

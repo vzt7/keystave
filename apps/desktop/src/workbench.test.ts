@@ -1489,15 +1489,14 @@ test("MCP-first Hijack View dims Built-in Agent when BYOK is unconfigured; direc
   assert.equal(SHADCN_EDITORIAL_OBSIDIAN_TOKENS["--border"], "#1f1f27");
   assert.equal(SHADCN_EDITORIAL_OBSIDIAN_TOKENS["--primary"], "#faf9f5");
   const badgeHtml = renderShadcnBadgeHtml({
-    labelHtml: "<span>gpt-4o-mini · 主模型</span>",
+    labelHtml: "<span>gpt-4o-mini 主模型</span>",
     tone: "emerald",
     active: true,
-    dot: true,
     className: "ks-model-chip",
     attrs: 'data-switch-model="gpt-4o-mini"',
   });
   assert.ok(badgeHtml.includes('data-slot="badge"'));
-  assert.ok(badgeHtml.includes('data-slot="badge-dot"'));
+  assert.ok(!badgeHtml.includes('data-slot="badge-dot"'));
   assert.equal(badgeHtml.includes("border-left"), false);
 });
 
@@ -9548,7 +9547,8 @@ test("agent conversation bar and menu: one switcher, one new button, a body-leve
   assert.ok(agentMenuMarkup.includes('id="agent-conversation-menu"'));
   assert.match(WORKBENCH_CSS, /\.ap-conv-menu \{[^}]*position: fixed;/);
   assert.match(WORKBENCH_CSS, /\.ap-conv-search:focus-within \{[^}]*border-color:/);
-  assert.match(WORKBENCH_CSS, /\.ap-conv-dot \{[^}]*width: 5px;[^}]*height: 5px;/);
+  assert.ok(INDEX_HTML.includes('id="agent-conversation-activity"'));
+  assert.doesNotMatch(WORKBENCH_CSS, /\.ap-conv-dot\b/);
   assert.doesNotMatch(WORKBENCH_CSS, /\.ap-conv-[a-z-]+[^{]*\{[^}]*border-left:/, "no left-edge highlight on conversation rows");
   assert.match(WORKBENCH_CSS, /#agent-panel-view\[data-byok-ready="false"\] > \.ap-conv-bar,/);
 
@@ -10891,9 +10891,8 @@ test("2D rest cards omit port dots and avoid nested double borders across GL and
       1,
     );
 
-    // 1. Only the single category status dot is drawn — no left/right port circles
-    assert.equal(queuedCircles.length, 1, "2D card must draw only the header status dot, no left/right ports");
-    assert.ok(Math.abs(queuedCircles[0]!.cx - 111.5) < 0.01);
+    // 1. The type label and the two ports stay free of decorative circles.
+    assert.equal(queuedCircles.length, 0, "2D card draws no header or port dots");
 
     // 2. No concentric outer decorator ring (`wx < 100`) and no 1px-inset rounded header (`wx === 101`)
     assert.equal(
@@ -13975,7 +13974,7 @@ test("New Project & Preferences modals share cool Editorial Obsidian shell, slid
     assert.ok(menu.includes("gap-(--space-menu-gap)") && menu.includes("rounded-(--radius-item)"));
   }
 
-  // 2. CreateProjectDialog uses sliding 4-tab switcher, dot-only 5-layer chain, inline detect dot, unboxed footer, and keyed 1-col/2-col grids (PIT-50, PIT-07)
+  // 2. CreateProjectDialog uses sliding 4-tab switcher, plain 5-layer chain, folder description, unboxed footer, and keyed 1-col/2-col grids (PIT-50, PIT-07)
   assert.ok(projectDialogsTsx.includes("ks-proj-theme-slider"), "CreateProjectDialog uses sliding tab pill");
   assert.ok(projectDialogsTsx.includes("ks-proj-identity-grid"), "CreateProjectDialog stacks name & summary");
   const identityGridRule =
@@ -14388,7 +14387,7 @@ test("Single-line ellipsis chips expose instant obsidian tooltips while multi-li
     assert.match(body, /white-space:\s*nowrap;/, `${label} stays single-line`);
   }
 
-  // Group B: full-sentence/status rows flow inline so wrapped lines sit beneath the leading icon/dot.
+  // Group B: full-sentence/status rows flow inline so wrapped lines sit beneath the leading icon.
   const multiLineBlockRows: Array<[string, string, RegExp]> = [
     [".ap-notice", agentCss, /\.ap-notice\s*\{([^}]+)\}/],
     [".ks-nd-origin-hint", nodeDetailCss, /\.ks-nd-origin-hint\s*\{([^}]+)\}/],
@@ -14410,8 +14409,8 @@ test("Single-line ellipsis chips expose instant obsidian tooltips while multi-li
     assert.match(body, /display:\s*inline-block;/, `${label} flows as inline-block`);
     assert.doesNotMatch(body, /display:\s*(?:inline-)?flex;/, `${label} avoids two-column flex`);
   }
-  assert.match(extractRule(drawerEditorCss, /\.smb-ext-dot\s*\{([^}]+)\}/, ".smb-ext-dot"), /display:\s*inline-block;/);
-  assert.match(extractRule(onboardingCss, /\.ks-onb-status-line::before\s*\{([^}]+)\}/, ".ks-onb-status-line::before"), /display:\s*inline-block;/);
+  assert.doesNotMatch(drawerEditorCss, /\.smb-ext-dot\b/);
+  assert.doesNotMatch(onboardingCss, /\.ks-onb-status-line::before/);
 
   // Instant HUD tooltip host & structured obsidian card styling.
   assert.ok(INDEX_HTML.includes('id="ks-hud-tooltip"'), "index.html mounts #ks-hud-tooltip");

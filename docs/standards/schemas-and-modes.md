@@ -158,13 +158,13 @@ modules:
 | :--- | :--- | :--- |
 | `canvas.ground` | hex | 2D ground; 3D ground behind WebGL2 floor; host `background_color` |
 | `canvas.grid` | hex (derived: ground +6% white) | 2D world-locked grid |
-| `accent.primary` | hex | territory dots, toolbar dot, default active accent |
+| `accent.primary` | hex | default active accent |
 | `accent.core` | hex | glow and crown of Canvas2D fallback meshes |
 | `surface.wall` / `surface.wallPrinciple` / `surface.deck` / `surface.deckPrinciple` | hex | Canvas2D fallback territory slab; host slab color (`surface.deck`) |
 | `surface.plate3d` | hex | plate behind expanded 3D detail card |
 | `surface.card` / `surface.cardRaised` | hex (derived from `surface.plate3d` / +4% white) | 2D card body, header band, and 2D territory fills/headers |
 | `caption.pillFill` / `caption.pillStroke` | color (`pillStroke` nullable) | resting 3D caption pill (`null`: weight-scaled white hairline) |
-| `tier.principle` | hex, `#EDE8D9` | principle territory label/tint and 3D principle caption dot |
+| `tier.principle` | hex, `#EDE8D9` | principle territory label and tint |
 | `ink.primary` / `ink.body` / `ink.muted` / `ink.faint` | hex (`#FAF9F5` / `#D4D2CA` / `#A09D96` / `#6C6A64`) | 2D card, territory, and `DETAIL_CARD_COLORS` text ladder |
 | `branch.palette` | `auto` or 6 hex colors | resolved by host into 6 `branch_palette` swatches (§3.3) |
 | `motion.transitionSec` | number `0.1..2`, `0.44` | cross-dissolve duration when switching to this theme |

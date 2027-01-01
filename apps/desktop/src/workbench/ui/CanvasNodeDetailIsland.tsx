@@ -621,8 +621,8 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     );
   };
 
-  // Peek position and fresh-reveal updates do not change peer labels,
-  // colors or destinations. A new snapshot or locale always refreshes them.
+  // Peek position and fresh-reveal updates do not change peer labels
+  // or destinations. A new snapshot or locale always refreshes them.
   const relationsContent = useMemo(() => {
     const model = focusedDetail?.model;
     if (!hostEl || !model) return null;
@@ -641,18 +641,6 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
     const renderRow = (rel: NodeCardRelation) => {
       const phrase = formatCardRelationPhrase(rel.relation, rel.direction);
       const canJump = rel.peerCaseId !== null && rel.peerLineNumber !== null;
-      const peerNode = snap ? resolveSceneNode(snap, rel.peerId, rel.peerBranchId) : null;
-      const peerAccent = peerNode
-        ? statusAccentColor(
-            statusAsOf(peerNode, snap?.scrubber_timestamp ?? null),
-            peerNode.branch_id,
-            "#38bdf8",
-            peerNode.class || peerNode.kind,
-            "#9A9892",
-          )
-        : rel.isNegative
-          ? "#F43F5E"
-          : "#9A9892";
       const relTooltip = rel.peerMissing
         ? tf("card.missingPeerTip", { id: `#${rel.peerId}` })
         : formatNodeIdHoverTooltip(rel.peerId, {
@@ -671,7 +659,6 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
           title={relTooltip}
           onClick={() => handleJumpToRelation(rel)}
         >
-          <span className="ks-nd-dot" style={{ background: peerAccent }} />
           {phrase.before ? (
             <span className="ks-nd-rel-word" data-negative={rel.isNegative ? "true" : "false"}>
               {phrase.before}
@@ -741,7 +728,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                 title={spec.label}
                 onClick={() => handleOpenSource(spec.raw, model.cleanId, model.branchId)}
               >
-                <span className="ks-nd-dot" style={{ background: "#818cf8" }} />
+                <Icon name="sourceNote" className="ks-nd-source-icon" />
                 <span className="ks-nd-source-label">{spec.label}</span>
               </button>
             ))}
@@ -812,7 +799,6 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
   };
 
   const renderWhatIfActions = (model: NodeDetailCardModel) => {
-    const whatIfAccent = getWhatIfBranchVisualToken(model.whatIf.branchId).accentHex;
     const isMain = model.branchId === "main";
     if (isMain && model.pivotBranches.length >= 2) {
       return (
@@ -831,10 +817,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                   data-active={b.isActive ? "true" : "false"}
                   onClick={() => switchCanvasWhatIfBranch(b.branchId, model.cleanId)}
                 >
-                  <span
-                    className="ks-nd-wi-dot"
-                    style={{ backgroundColor: tok.accentHex }}
-                  />
+                  <Icon name="gitBranch" className="ks-nd-action-icon" style={{ color: tok.accentHex }} />
                   <span>{b.title}</span>
                 </button>
               );
@@ -866,16 +849,11 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
           data-active={singlePivot?.isActive ? "true" : undefined}
           onClick={() => handleWhatIfAction(model.whatIf, model.cleanId)}
         >
-          {singlePivot ? (
-            <span
-              className="ks-nd-wi-dot"
-              style={{
-                backgroundColor: getWhatIfBranchVisualToken(singlePivot.branchId).accentHex,
-              }}
-            />
-          ) : (
-            <Icon name="gitBranch" className="ks-nd-action-icon" style={{ color: whatIfAccent }} />
-          )}
+          <Icon
+            name="gitBranch"
+            className="ks-nd-action-icon"
+            style={{ color: getWhatIfBranchVisualToken(singlePivot?.branchId ?? model.whatIf.branchId).accentHex }}
+          />
           <span>{model.whatIf.label}</span>
         </button>
         {showSecondaryCreate ? (
@@ -942,24 +920,16 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
           .map((id) => {
             const nd = resolveSceneNode(snap, id, selectionBranchId(id));
             if (!nd) return null;
-            const st = statusAsOf(nd, snap.scrubber_timestamp);
-            const dot = statusAccentColor(
-              st,
-              nd.branch_id,
-              "#38bdf8",
-              nd.class || nd.kind,
-              "#9A9892",
-            );
             const summary = formatNodeHumanSummary(nd.node_id, 10, nd.branch_id);
             const tooltip = formatNodeIdHoverTooltip(nd.node_id, {
               includeContent: true,
               includePurpose: true,
               preferredBranchId: nd.branch_id,
             });
-            return { id, dot, summary, tooltip };
+            return { id, summary, tooltip };
           })
           .filter(
-            (item): item is { id: string; dot: string; summary: string; tooltip: string } =>
+            (item): item is { id: string; summary: string; tooltip: string } =>
               item !== null,
           )
       : [], [detailState.selectedNodeIds, snap, lang]);
@@ -993,8 +963,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
           <div className="ks-nd-peek-inner" key={`${peekModel.cleanId}::${detailState.peekSeq}`}>
             <div className="ks-nd-peek-head">
               <div className="ks-nd-peek-head-left">
-                <span className="ks-nd-dot" style={{ background: peekDetail.accentHex }} />
-                <span className="ks-nd-type">{peekModel.typeLabel}</span>
+                <span className="ks-nd-type" style={{ color: peekDetail.accentHex }}>{peekModel.typeLabel}</span>
                 <span className="ks-nd-status ks-status-chip" data-size="compact" data-tone={peekDetail.effectiveStatus}>
                   {peekModel.statusLabel}
                 </span>
@@ -1140,7 +1109,6 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
                       title={item.tooltip}
                       onClick={() => handleFocusMultiTab(item.id)}
                     >
-                      <span className="ks-nd-dot" style={{ background: item.dot }} />
                       <span className="ks-nd-tab-label">{item.summary}</span>
                       <button
                         type="button"
@@ -1159,8 +1127,7 @@ export function CanvasNodeDetailIsland({ container }: CanvasNodeDetailIslandProp
 
             <div className="ks-nd-header">
               <div className="ks-nd-header-left">
-                <span className="ks-nd-dot" style={{ background: focusedAccent }} />
-                <span className="ks-nd-type">{focusedModel.typeLabel}</span>
+                <span className="ks-nd-type" style={{ color: focusedAccent }}>{focusedModel.typeLabel}</span>
                 <span className="ks-nd-status ks-status-chip" data-size="compact" data-tone={focusedDetail?.effectiveStatus}>
                   {focusedModel.statusLabel}
                 </span>

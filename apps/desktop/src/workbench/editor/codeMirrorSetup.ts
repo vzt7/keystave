@@ -156,7 +156,7 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
                 getEntityAvatarSelection(wb.SNAP?.active_project_id, item.entityName),
                 "ks-entity-avatar-sm",
               )
-            : `<span class="cm-ks-ac-dot" data-ac-kind="${escapeHtml(item.kind)}" aria-hidden="true"></span>`;
+            : "";
           return `
           <button
             type="button"

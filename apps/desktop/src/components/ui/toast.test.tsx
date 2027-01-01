@@ -47,7 +47,7 @@ test("resolveToastTone and buildToastAddOptions derive semantic tones and timeou
   expect(okOpts.timeout).toBe(2600);
 });
 
-test("Toaster portals into #ks-react-portal at bottom-right, renders badge + semantic dot, upserts by id, and closes with icons.ts glyph", async () => {
+test("Toaster portals into #ks-react-portal at bottom-right, renders a text-only status badge, upserts by id, and closes with icons.ts glyph", async () => {
   render(<Toaster />);
 
   const viewport = portal.querySelector<HTMLElement>('[data-slot="toast-viewport"]');
@@ -75,7 +75,7 @@ test("Toaster portals into #ks-react-portal at bottom-right, renders badge + sem
   const badge = portal.querySelector<HTMLElement>('[data-slot="toast-badge"]');
   expect(badge?.textContent).toBe("MCP ERROR");
   expect(badge?.getAttribute("data-tone")).toBe("error");
-  expect(badge?.querySelector('[data-slot="toast-dot"]')).not.toBeNull();
+  expect(badge?.querySelector('[data-slot="toast-dot"]')).toBeNull();
   expect(portal.querySelector('[data-slot="toast-close"] [data-slot="icon"] svg')).not.toBeNull();
 
   // Upserting with the same `id` updates the toast in place instead of stacking a duplicate.

@@ -28,7 +28,7 @@ import {
   type DetailCardTextRun,
   layoutNodeDetailCard,
 } from "./detailCardLayout.ts";
-import { DETAIL_CARD_COLORS } from "./detailCardTokens.ts";
+import { DETAIL_CARD_COLORS, DETAIL_CARD_FONTS } from "./detailCardTokens.ts";
 
 export interface ResolvedNodeDetailCard {
   model: NodeDetailCardModel;
@@ -274,15 +274,10 @@ export function drawNodeDetailCardContent(
     });
   };
 
-  // Header: status dot, type, status, plugin badges | branch badge + date (peek) / id (inspect)
+  // Header: type, status, plugin badges | branch badge + date (peek) / id (inspect)
   const { header } = layout;
-  ctx.globalAlpha = alpha;
-  ctx.fillStyle = opts.accent;
-  ctx.beginPath();
-  ctx.arc(header.dot.x, header.dot.y, header.dot.r, 0, Math.PI * 2);
-  ctx.fill();
   header.left.forEach((r, idx) => {
-    drawRun(ctx, r, alpha);
+    drawRun(ctx, r, alpha, r.font === DETAIL_CARD_FONTS.headerType ? opts.accent : r.color);
     pushRunTooltip(`tip::hdr-left::${model.cleanId}::${idx}`, r, alpha);
   });
   header.peekRight.forEach((r, idx) => {
@@ -518,11 +513,6 @@ export function drawNodeDetailCardContent(
       ctx.strokeStyle = isHovered ? DETAIL_CARD_COLORS.buttonBorderHover : DETAIL_CARD_COLORS.buttonBorder;
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.fillStyle =
-        b.dotHex ?? (b.hit.kind === "what-if" ? getWhatIfBranchVisualToken(b.hit.whatIf.branchId).accentHex : opts.accent);
-      ctx.beginPath();
-      ctx.arc(b.x + 12.5, b.y + b.h / 2, 2.5, 0, Math.PI * 2);
-      ctx.fill();
       drawRun(ctx, b.label, inspectAlpha);
       if (hits.isInteractive && hits.tooltips && inspectAlpha > 0.5 && b.tooltip) {
         hits.tooltips.push({

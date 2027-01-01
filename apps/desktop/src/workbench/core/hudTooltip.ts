@@ -75,7 +75,7 @@ export type HudTooltipModel =
       mono?: boolean;
       text: string;
       icon?: HudTooltipIconKey;
-      dotTone?: HudTooltipTone;
+      iconTone?: HudTooltipTone;
     };
 
 export interface HudTooltipPositionInput {
@@ -138,7 +138,7 @@ export function isTooltipElementOverflowing(el: HTMLElement): boolean {
     if (
       child instanceof HTMLElement &&
       child.tagName === "SPAN" &&
-      !child.matches('[data-slot="icon"], .ks-icon, .ks-entity-avatar, .smb-ext-dot') &&
+      !child.matches('[data-slot="icon"], .ks-icon, .ks-entity-avatar') &&
       child.scrollWidth > child.clientWidth + 0.5
     ) {
       return true;
@@ -348,13 +348,13 @@ export function resolveHudTooltipModel(anchor: HTMLElement): HudTooltipModel | n
 
   // 5. Branch, date, and entity compact pills
   if (anchor.hasAttribute("data-ref-branch") || ctxKey.startsWith("branch:")) {
-    return { layout: "compact", icon: "gitBranch", dotTone: "branch", text: rawText, mono: true };
+    return { layout: "compact", icon: "gitBranch", iconTone: "branch", text: rawText, mono: true };
   }
   if (anchor.hasAttribute("data-ref-date") || ctxKey.startsWith("slice:")) {
-    return { layout: "compact", icon: "clock", dotTone: "date", text: rawText, mono: true };
+    return { layout: "compact", icon: "clock", iconTone: "date", text: rawText, mono: true };
   }
   if (anchor.hasAttribute("data-ref-entity") || ctxKey.startsWith("entity:")) {
-    return { layout: "compact", dotTone: "entity", text: rawText, mono: false };
+    return { layout: "compact", text: rawText, mono: false };
   }
 
   // 6. Generic fallback (upgrade multi-line text to structured card)
@@ -388,15 +388,9 @@ export function renderHudTooltipContent(tipEl: HTMLElement, model: HudTooltipMod
       const iconSpan = doc.createElement("span");
       iconSpan.className = "ks-ht-compact-icon";
       iconSpan.setAttribute("aria-hidden", "true");
-      if (model.dotTone) iconSpan.setAttribute("data-tone", model.dotTone);
+      if (model.iconTone) iconSpan.setAttribute("data-tone", model.iconTone);
       iconSpan.innerHTML = Icons[model.icon];
       wrap.appendChild(iconSpan);
-    } else if (model.dotTone) {
-      const dot = doc.createElement("span");
-      dot.className = "ks-ht-dot";
-      dot.setAttribute("aria-hidden", "true");
-      dot.setAttribute("data-tone", model.dotTone);
-      wrap.appendChild(dot);
     }
 
     const textSpan = doc.createElement("span");

@@ -6,7 +6,7 @@
  * Key Invariants:
  * 1. **Zero Left-Border Highlights**: All components (`Badge`, `Card`, `Alert`, `TabsTrigger`, `Button`)
  *    strictly use uniform 4-sided `1px solid var(--border)` hairlines and communicate semantic status via
- *    `5px` circular indicator dots (`data-slot="badge-dot"`) or surface/text shifts — never `border-left: 2px`.
+ *    text or surface changes.
  * 2. **Cool Editorial Obsidian Palette**: Cool obsidian surfaces (`#060608` → `#0b0b0e` → `#0d0d12` → `#14141a` → `#181820`)
  *    paired with crisp `#f4f4f8` ink, ivory primary CTA (`#faf9f5` on `#141413`), and cool hairline borders (`#1f1f27` / `#30303d`).
  */
@@ -81,8 +81,7 @@ export function shadcnButtonVariants(opts?: {
 
 /**
  * `cva`-style class resolver for `shadcn/ui` Badge / Blueprint Chip adapted to Editorial Obsidian.
- * Uses uniform 4-sided `1px solid var(--border)` borders and optional `5px` circular status dot
- * (`data-slot="badge-dot"`), with strictly zero left-border highlights.
+ * Keeps the label and all four border edges visible.
  */
 export function shadcnBadgeVariants(opts?: {
   variant?: ShadcnBadgeVariant;
@@ -103,15 +102,13 @@ export function shadcnBadgeVariants(opts?: {
 }
 
 /**
- * Renders a `shadcn/ui` Badge (`data-slot="badge"`) with an optional `5px` circular semantic dot
- * (`data-slot="badge-dot"`) and uniform `1px` border.
+ * Renders a text badge with the selected tone.
  */
 export function renderShadcnBadgeHtml(opts: {
   labelHtml: string;
   variant?: ShadcnBadgeVariant;
   tone?: ShadcnSemanticTone;
   active?: boolean;
-  dot?: boolean;
   className?: string;
   attrs?: string;
 }): string {
@@ -121,11 +118,8 @@ export function renderShadcnBadgeHtml(opts: {
     active: opts.active,
     className: opts.className,
   });
-  const dotHtml = opts.dot
-    ? `<i class="ks-ui-badge-dot" data-slot="badge-dot" aria-hidden="true"></i>`
-    : "";
   const extraAttrs = opts.attrs ? ` ${opts.attrs.trim()}` : "";
-  return `<span class="${classes}" data-slot="badge" data-tone="${opts.tone ?? "neutral"}"${extraAttrs}>${dotHtml}${opts.labelHtml}</span>`;
+  return `<span class="${classes}" data-slot="badge" data-tone="${opts.tone ?? "neutral"}"${extraAttrs}>${opts.labelHtml}</span>`;
 }
 
 /**

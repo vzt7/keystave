@@ -18,7 +18,6 @@ import { drawNodeDetailCardContent, resolveNodeDetailCard } from "../detailCard/
 import { orderItemsByCanvasLayerRank } from "../drawOrder.ts";
 import {
   drawRoundedRect,
-  resolveNodeClassBadgeStyle,
   truncateTextToWidth,
   wrapCjkTextCached,
 } from "../drawPrimitives.ts";
@@ -465,7 +464,7 @@ type WorkflowCardItem2D =
   WorkflowScene2D["nodeWorkflowCoords"] extends Map<string, infer V> ? V : never;
 
 /**
- * Compact rest card content (category band, `#id · type · MM-DD`, 2-line preview, status footer),
+ * Compact rest card content (category band, type, ID and date, 2-line preview, status footer),
  * drawn in the rest-size box at local `(-restCardW / 2, 0)`. Rest-only what-if pills stay clickable.
  */
 function drawRestCardContent2D(
@@ -520,35 +519,6 @@ function drawRestCardContent2D(
     ctx.fill();
   }
 
-  // Category Badge Dot (solid / bullseye / ring_dot / hollow per NodeClass)
-  const dotCx = x + 11.5;
-  const dotCy = y + hdrH * 0.5 + 0.5;
-  const dotR = 3.3 + item.nodeWeight * 1.1;
-  const badgeStyle =
-    item.effectiveStatus !== "active" || nodeBranchToken.isWhatIf
-      ? "solid"
-      : resolveNodeClassBadgeStyle(item.node.class);
-  if (badgeStyle === "solid") {
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.arc(dotCx, dotCy, dotR, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    ctx.save();
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = badgeStyle === "hollow" ? 1.35 : 1.2;
-    ctx.beginPath();
-    ctx.arc(dotCx, dotCy, dotR, 0, Math.PI * 2);
-    ctx.stroke();
-    if (badgeStyle === "bullseye" || badgeStyle === "ring_dot") {
-      ctx.fillStyle = accent;
-      ctx.beginPath();
-      ctx.arc(dotCx, dotCy, dotR * (badgeStyle === "bullseye" ? 0.44 : 0.34), 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
   if (lodAlphas.reducedAlpha <= 0.01) {
     return;
   }
@@ -557,15 +527,15 @@ function drawRestCardContent2D(
   ctx.globalAlpha *= lodAlphas.reducedAlpha;
   const resolvedType2d =
     wb.currentLang === "zh" ? item.meta.resolvedTypeZh : item.meta.resolvedTypeEn;
-  const headerMaxW = Math.max(48, w - (item.meta.dateLabel ? 70 : 30));
+  const headerMaxW = Math.max(48, w - (item.meta.dateLabel ? 62 : 22));
   ctx.fillStyle = isOtherDoc
     ? "#71717A"
     : nodeBranchToken.isWhatIf
       ? nodeBranchToken.textHex
-      : opts.ink["ink.primary"];
+      : accent;
   ctx.font = `600 10.6px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const fittedType = truncateTextToWidth(ctx, resolvedType2d, headerMaxW);
-  ctx.fillText(fittedType, x + 20, y + 15.8);
+  ctx.fillText(fittedType, x + 12, y + 15.8);
   const typeTextW = ctx.measureText(fittedType).width;
 
   const idAvailW = headerMaxW - typeTextW - 5;
@@ -575,7 +545,7 @@ function drawRestCardContent2D(
     ctx.fillStyle = isOtherDoc ? "#52525B" : opts.ink["ink.faint"];
     ctx.font = `500 9.0px "JetBrains Mono", "SF Mono", monospace`;
     const fittedId = truncateTextToWidth(ctx, `#${cleanId}`, idAvailW);
-    ctx.fillText(fittedId, x + 25 + typeTextW, y + 15.8);
+    ctx.fillText(fittedId, x + 17 + typeTextW, y + 15.8);
     const idTextW = ctx.measureText(fittedId).width;
     ctx.restore();
 
@@ -590,7 +560,7 @@ function drawRestCardContent2D(
           key: `card-id-tip-2d::${cleanId}::${item.node.branch_id}`,
           node_id: cleanId,
           text: tipText,
-          wx: originX + (x + 23 + typeTextW) * localScale,
+          wx: originX + (x + 15 + typeTextW) * localScale,
           wy: originY + (y + 3) * localScale,
           ww: Math.max(18, idTextW + 6) * localScale,
           wh: 16 * localScale,
@@ -684,19 +654,14 @@ function drawRestCardContent2D(
   if (nodeBranchToken.isWhatIf) {
     ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
     const wiLabel = nodeBranchToken.badgeText;
-    const pillW = Math.min(92, Math.max(38, ctx.measureText(wiLabel).width + 17));
+    const pillW = Math.min(92, Math.max(38, ctx.measureText(wiLabel).width + 12));
     footerRightTagX -= pillW + 4;
     ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : nodeBranchToken.badgeBg;
     drawRoundedRect(ctx, footerRightTagX, y + h - 17, pillW, 13.5, 3.5);
     ctx.fill();
 
-    ctx.fillStyle = isOtherDoc ? "#71717A" : nodeBranchToken.accentHex;
-    ctx.beginPath();
-    ctx.arc(footerRightTagX + 6, y + h - 10.2, 2.0, 0, Math.PI * 2);
-    ctx.fill();
-
     ctx.fillStyle = isOtherDoc ? "#71717A" : nodeBranchToken.textHex;
-    ctx.fillText(truncateTextToWidth(ctx, wiLabel, pillW - 12), footerRightTagX + 10.5, y + h - 7);
+    ctx.fillText(truncateTextToWidth(ctx, wiLabel, pillW - 12), footerRightTagX + 6, y + h - 7);
     if (opts.allowBadgeHits) {
       opts.whatIfHits.push({
         key: `whatif-node-badge-2d::${cleanId}::${item.node.branch_id}`,

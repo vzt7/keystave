@@ -1,5 +1,5 @@
 /* Causal Board (`ext.board-view`) inside `#ks-canvas-view-host`.
-   Editorial Obsidian rules (`DESIGN.md`): uniform 1px 4-sided borders, 4.5-5px dots, 4-8px radii,
+   Editorial Obsidian rules (`DESIGN.md`): uniform 1px 4-sided borders, 4-8px radii,
    no left-edge indicator highlights, no stadium pills, no gradients. */
 
 .ks-board-root {
@@ -199,30 +199,6 @@ body.ks-board-dragging {
   opacity: 0.48;
 }
 
-.ks-board-filter-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  flex: 0 0 5px;
-  background: var(--text-muted, #a09d96);
-}
-
-.ks-board-filter-chip[data-board-filter="stale"] .ks-board-filter-dot {
-  background: var(--ks-board-stale, #f59e0b);
-}
-
-.ks-board-filter-chip[data-board-filter="ungrounded"] .ks-board-filter-dot {
-  background: #818cf8;
-}
-
-.ks-board-filter-chip[data-board-filter="falsified"] .ks-board-filter-dot {
-  background: var(--ks-board-falsified, #f43f5e);
-}
-
-.ks-board-filter-chip[data-board-filter="whatif_changed"] .ks-board-filter-dot {
-  background: #38bdf8;
-}
-
 .ks-board-filter-count {
   font-family: var(--font-mono, monospace);
   font-size: 10.5px;
@@ -373,13 +349,6 @@ body.ks-board-dragging {
   font-size: 10px;
   color: var(--text-faint, #6c6a64);
   font-variant-numeric: tabular-nums;
-}
-
-.ks-board-jump-alert {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  flex: 0 0 4.5px;
 }
 
 /* ── 3. Board Viewport, Columns & Track ── */
@@ -582,14 +551,6 @@ body.ks-board-dragging {
   font-weight: 600;
 }
 
-.ks-board-col-drop-dot {
-  width: 5px;
-  height: 5px;
-  flex: 0 0 5px;
-  border-radius: 50%;
-  background: #38bdf8;
-}
-
 .ks-board-col-drop-text {
   min-width: 0;
   overflow: hidden;
@@ -646,19 +607,8 @@ body.ks-board-dragging {
   cursor: inherit;
 }
 
-.ks-board-tier-dot {
-  width: 5px;
-  height: 5px;
-  flex: 0 0 5px;
-  border-radius: 50%;
-  background: #38bdf8;
-}
-
-.ks-board-tier-dot[data-tier="principle"] {
-  background: var(--ks-board-principle, #f59e0b);
-}
-
 .ks-board-col-title {
+  color: color-mix(in srgb, var(--board-tier) 25%, currentColor);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -695,13 +645,6 @@ body.ks-board-dragging {
 .ks-board-count-pill.clickable:hover {
   background: #171720;
   border-color: rgba(255, 255, 255, 0.18);
-}
-
-.ks-board-count-dot {
-  width: 4.5px;
-  height: 4.5px;
-  flex: 0 0 4.5px;
-  border-radius: 50%;
 }
 
 .ks-board-col-add-btn {
@@ -899,17 +842,10 @@ body.ks-board-dragging {
   flex: 1 1 0;
 }
 
-.ks-board-dot {
-  width: 5px;
-  height: 5px;
-  flex: 0 0 5px;
-  border-radius: 50%;
-}
-
 .ks-board-type {
   font-family: var(--font-mono, monospace);
   font-size: var(--fs-2xs, 11px);
-  color: var(--ks-board-ink-muted, #a09d96);
+  color: color-mix(in srgb, var(--board-type) 65%, var(--ks-board-ink-primary, #faf9f5));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1332,14 +1268,6 @@ body.ks-board-dragging {
   color: #fde68a;
 }
 
-.ks-board-drag-guide-dot {
-  width: 5px;
-  height: 5px;
-  flex: 0 0 5px;
-  border-radius: 50%;
-  background: #a1a1aa;
-}
-
 .ks-board-drag-guide-text {
   min-width: 0;
   overflow: hidden;
@@ -1367,14 +1295,6 @@ body.ks-board-dragging {
   font-size: 11.5px;
   pointer-events: none;
   white-space: nowrap;
-}
-
-.ks-board-drag-ghost-dot {
-  width: 5px;
-  height: 5px;
-  flex: 0 0 5px;
-  border-radius: 50%;
-  background: #38bdf8;
 }
 
 .ks-board-drag-ghost-id {

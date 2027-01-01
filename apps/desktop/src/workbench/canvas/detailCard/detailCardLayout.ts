@@ -31,7 +31,6 @@ const CAUSAL_GROUP_GAP = 6;
 const BADGE_PAD_X = 5;
 const BUTTON_H = 26;
 const BUTTON_PAD_X = 10;
-const BUTTON_DOT_W = 10;
 const GAP = 6;
 const ELLIPSIS = "…";
 
@@ -119,8 +118,6 @@ export interface DetailCardButton {
   w: number;
   h: number;
   label: DetailCardTextRun;
-  /** Status dot colour; `null` means the renderer resolves it (what-if branch accent). */
-  dotHex: string | null;
   hit: DetailCardButtonHit;
   /** Full untruncated button label when truncated with `…`. */
   tooltip?: string;
@@ -139,7 +136,6 @@ export interface DetailCardLayout {
   inspectHeight: number;
   header: {
     centerY: number;
-    dot: { x: number; y: number; r: number };
     left: DetailCardTextRun[];
     peekRight: DetailCardTextRun[];
     inspectRight: DetailCardTextRun[];
@@ -296,7 +292,7 @@ function layoutHeaderLeft(
   rightEdge: number,
   measure: DetailCardMeasure,
 ): DetailCardTextRun[] {
-  const startX = PAD_X + 11;
+  const startX = PAD_X;
   const avail = rightEdge - GAP - startX;
   const statusText = model.statusLabel;
   const statusFont = DETAIL_CARD_FONTS.headerMeta;
@@ -775,15 +771,13 @@ function layoutButtons(
   const specs: Array<{
     key: string;
     label: string;
-    dotHex: string | null;
     tooltip?: string;
     hit: DetailCardButtonHit;
   }> = [
-    { key: model.whatIf.key, label: model.whatIf.label, dotHex: null, hit: { kind: "what-if", whatIf: model.whatIf } },
+    { key: model.whatIf.key, label: model.whatIf.label, hit: { kind: "what-if", whatIf: model.whatIf } },
     ...model.pluginActions.map((a) => ({
       key: `plugin-chip::${model.cleanId}::${a.key}`,
       label: a.label,
-      dotHex: a.accentHex,
       tooltip: a.tooltip,
       hit: { kind: "plugin" as const, action: a },
     })),
@@ -793,7 +787,7 @@ function layoutButtons(
   let x = PAD_X;
   let y = top;
   for (const spec of specs) {
-    const chromeW = BUTTON_PAD_X * 2 + BUTTON_DOT_W;
+    const chromeW = BUTTON_PAD_X * 2;
     const label = fitTextToWidth(spec.label, maxRowW - chromeW, DETAIL_CARD_FONTS.button, measure);
     const tooltip = spec.tooltip ?? (label !== spec.label ? spec.label : undefined);
     const w = chromeW + measure(label, DETAIL_CARD_FONTS.button);
@@ -807,8 +801,7 @@ function layoutButtons(
       y,
       w,
       h: BUTTON_H,
-      label: run(label, x + BUTTON_PAD_X + BUTTON_DOT_W, y + BUTTON_H / 2, DETAIL_CARD_FONTS.button, DETAIL_CARD_COLORS.ink, measure, undefined, tooltip),
-      dotHex: spec.dotHex,
+      label: run(label, x + BUTTON_PAD_X, y + BUTTON_H / 2, DETAIL_CARD_FONTS.button, DETAIL_CARD_COLORS.ink, measure, undefined, tooltip),
       hit: spec.hit,
       ...(tooltip ? { tooltip } : {}),
     });
@@ -867,7 +860,7 @@ export function layoutNodeDetailCard(model: NodeDetailCardModel, measure: Detail
     padX: PAD_X,
     peekHeight,
     inspectHeight: bottom + 10,
-    header: { centerY: HEADER_CENTER_Y, dot: { x: PAD_X + 2.5, y: HEADER_CENTER_Y, r: 2.5 }, left, peekRight, inspectRight },
+    header: { centerY: HEADER_CENTER_Y, left, peekRight, inspectRight },
     body: { peekLines, inspectLines },
     peekMeta,
     sections,

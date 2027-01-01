@@ -266,6 +266,7 @@ export function WhatIfDockIsland({
                   className={`tl-transport-btn${!isOnWhatIf && !isShowAll ? " active" : ""}`}
                   id="whatif-main-branch-btn"
                   data-whatif-action="switch-main"
+                  aria-pressed={!isOnWhatIf && !isShowAll}
                   title={zh ? "返回主线" : "Return to mainline"}
                   onMouseEnter={() => setWhatIfHoverBranch("main")}
                   onMouseLeave={() => clearWhatIfHoverBranchIf("main")}
@@ -274,7 +275,6 @@ export function WhatIfDockIsland({
                     void switchToMainlineWhatIfView();
                   }}
                 >
-                  <i className="wi-branch-dot main" />
                   <span>{t("whatif.mainline")}</span>
                 </button>
                 <button
@@ -292,7 +292,6 @@ export function WhatIfDockIsland({
                     void toggleShowAllWhatIfView();
                   }}
                 >
-                  <i className="wi-branch-dot whatif" />
                   <span>{t("whatif.showAllBranches")}</span>
                 </button>
                 <button
@@ -410,10 +409,6 @@ export function WhatIfDockIsland({
                         >
                           <div className="whatif-card-top">
                             <div className="whatif-card-title-row">
-                              <span
-                                className="whatif-card-dot"
-                                style={{ background: token.accentHex }}
-                              />
                               <span
                                 className="whatif-card-name"
                                 style={{ color: token.textHex }}
@@ -620,7 +615,6 @@ export function WhatIfDockIsland({
               >
                 <div className="whatif-confirm-top">
                   <span className={`whatif-confirm-badge ${isPromote ? "promote" : "discard"}`}>
-                    <i className="whatif-confirm-dot" />
                     <span>{badgeText}</span>
                   </span>
                   <span
@@ -718,7 +712,6 @@ export function WhatIfDockIsland({
             <>
               <div className="wi-sb-head">
                 <div className="wi-sb-title-row">
-                  <i className="wi-sb-dot" data-slot="badge-dot" />
                   <span className="wi-sb-branch-name" title={activeBranch}>
                     {friendlyActiveName}
                   </span>

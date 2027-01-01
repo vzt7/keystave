@@ -960,7 +960,7 @@ test("a delayed rename response cannot close a newer editor", async () => {
 
 test("filter arrows move selection, wrap, and leave one keyboard entry in each list", () => {
   const snap = makeSampleSnap("sources/alpha.md");
-  snap.scene.nodes.push({ ...snap.scene.nodes[0], node_id: "#n-2", line_number: 7, event_time: "2026-04-06" });
+  snap.scene.nodes.push({ ...snap.scene.nodes[0], node_id: "#n-2", status: "stale", line_number: 7, event_time: "2026-04-06" });
   applySnap(snap);
   render(<SidebarDocsIsland />);
   const tab = (tier: string) => document.querySelector<HTMLButtonElement>(`[data-folder-filter="${tier}"]`)!;
@@ -997,6 +997,8 @@ test("filter arrows move selection, wrap, and leave one keyboard entry in each l
   fireEvent.click(document.getElementById("sidebar-chronicle-toggle-btn")!);
   const nodes = list.querySelectorAll<HTMLElement>(".chronicle-node-item");
   expect(nodes).toHaveLength(2);
+  expect(list.querySelector(".status-stale .chronicle-status")?.textContent).toBe("待复核");
+  expect(list.querySelector(".status-active .ks-sr-only")?.textContent).toBe("有效");
   expect(entry()).toHaveLength(1);
   nodes[0].focus();
   fireEvent.keyDown(nodes[0], { key: "ArrowDown" });

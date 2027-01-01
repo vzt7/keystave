@@ -17,7 +17,7 @@ import {
   setBottomDockPluginHeld,
 } from "./bottomDock.ts";
 import { clearBottomDockHoverCloseTimer, wireBottomDock } from "./bottomDockControls.ts";
-import { resetDockStoreForTest } from "./dockStore.ts";
+import { resetDockStoreForTest, setTimelineHoverPopoverState } from "./dockStore.ts";
 import {
   applyScrubberIndex,
   hideTimelineHoverPopover,
@@ -656,6 +656,7 @@ test("TimelineOverlaysIsland renders #timeline-hover-popover reactively", () => 
   act(() => { renderAeonTimelineRuler(null); });
   const decision = trackWrap.querySelector(".milestone-decision .aeon-tick-date");
   expect(decision?.textContent).toContain("06-14");
+  expect(decision?.querySelector(".ks-sr-only")?.textContent).toContain("决策");
   const hoverPop = document.getElementById("timeline-hover-popover")!;
   expect(hoverPop.hidden).toBe(true);
 
@@ -666,6 +667,15 @@ test("TimelineOverlaysIsland renders #timeline-hover-popover reactively", () => 
   expect(hoverPop.getAttribute("data-open")).toBe("true");
   expect(hoverPop.textContent).toContain("2026-06-10");
   expect(hoverPop.textContent).toContain("Alpha event");
+
+  act(() => {
+    setTimelineHoverPopoverState({
+      open: true, hoverIdx: 1, leftPx: 180, lodTier: "spectrum", showDenseContext: true,
+    });
+  });
+  const pivot = hoverPop.querySelector('.tl-pop-neighbor-pill.pivot[aria-current="date"]');
+  expect(pivot?.textContent).toContain("06-14");
+  expect(pivot?.querySelector(".ks-sr-only")?.textContent).toContain("关键拐点");
 
   act(() => {
     hideTimelineHoverPopover();

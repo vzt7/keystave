@@ -79,7 +79,8 @@ test("sync follows public defaults and aliases, preserves prose and is idempoten
   assert.equal(yaml.rounded.dialog, "11px");
   assert.equal(yaml.rounded.menu, "11px");
   assert.equal(yaml.colors["status-stale"], "#facade");
-  assert.equal(yaml.components["dot-status-stale"].backgroundColor, "{colors.status-stale}");
+  assert.equal(yaml.components["label-status-stale"].textColor, "{colors.status-stale}");
+  assert.ok(Object.keys(yaml.components).every(name => !name.startsWith("dot-")));
   assert.equal(yaml.components.sidebar.width, "252px");
   assert.equal(yaml.typography["assistant-reply"].lineHeight, 1.8);
   assert.equal(updated.slice(updated.indexOf("\n---\n")), original.slice(original.indexOf("\n---\n")));

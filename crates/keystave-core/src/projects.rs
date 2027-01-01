@@ -224,24 +224,10 @@ fn relocate_with<T>(
     };
     // Display summaries tolerate unreadable projects. Relocation must fail
     // before publication, even when another project will remain active.
-    let mut vault = Vault::open(&canon_path)?;
-    // Pre-ID recovery fills an absent mode from the registry. Use that
-    // fallback for replay without writing project.json until replay succeeds.
-    let previous_mode = vault.config.vault.default_mode.clone();
-    if !identified
-        && !entries[idx].mode.trim().is_empty()
-        && read_project_metadata(&canon_path).get("mode").is_none()
-    {
-        vault
-            .config
-            .vault
-            .default_mode
-            .clone_from(&entries[idx].mode);
-    }
-    vault.sync_all()?;
-    let overview = vault.overview()?;
-    let prepared = prepare(&mut vault)?;
-    vault.config.vault.default_mode = previous_mode;
+    let fallback = (!identified).then_some(entries[idx].mode.as_str());
+    let (vault, (overview, prepared)) = reopen::prepare_vault(&canon_path, fallback, |vault| {
+        Ok((vault.overview()?, prepare(vault)?))
+    })?;
     // The filesystem can change during replay despite the registry lock.
     reopen::verify_inspection(&canon_path, Some(&revision))?;
     reopen::finish_relocation(&entries[idx], &canon_path, identified)?;

@@ -259,6 +259,40 @@ fn stdio_uses_nearest_project_and_never_falls_through_an_offline_active_project(
 }
 
 #[test]
+fn failed_stdio_startup_leaves_the_selection_and_legacy_id_unchanged() {
+    let temp = TempDir::new().unwrap();
+    let base = temp.path();
+    let root = note(base, "A");
+    let id = keystave_core::resolve_vault_project_id_from_root(&root);
+    note(base, "B");
+    let tray = base.join("profile/tray-config.json");
+    let before = fs::read(&tray).unwrap();
+    let metadata = root.join(".keystave/project.json");
+    let bad = root.join(".keystave/cases/bad.md");
+    fs::write(&bad, [0xff]).unwrap();
+    let start = || {
+        cli(base)
+            .args(["mcp", "--vault"])
+            .arg(&root)
+            .output()
+            .unwrap()
+    };
+    assert!(!start().status.success());
+    assert_eq!(fs::read(&tray).unwrap(), before);
+    fs::remove_file(&metadata).unwrap();
+    assert!(!start().status.success());
+    assert!(!metadata.exists());
+    assert_eq!(fs::read(&tray).unwrap(), before);
+    fs::remove_file(&bad).unwrap();
+    assert!(start().status.success());
+    assert_eq!(keystave_core::resolve_vault_project_id_from_root(&root), id);
+    assert_eq!(
+        keystave_core::read_mcp_tray_config_in_home(&base.join("profile")).1,
+        Some(id)
+    );
+}
+
+#[test]
 fn stdio_never_recreates_a_registered_path_or_repairs_an_implicit_selection() {
     let temp = TempDir::new().unwrap();
     let base = temp.path();

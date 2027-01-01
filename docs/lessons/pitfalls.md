@@ -480,5 +480,5 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-124] A live upgrade stalls polls
 - Distinguish repairable config errors from upgrades. Check polling and drafts in `ipc_contract_tests.rs` and `documentSession.test.tsx`.
 
-### [PIT-125] Stale folder selection
-- Recheck identity on submit. See `ipc_contract_tests.rs` for picker changes.
+### [PIT-128] Stale folder selection
+- Recheck identity on submit and replay before repairing IDs. See `ipc_contract_tests.rs` and `workspace_target.rs`.

@@ -2374,13 +2374,25 @@ fn resolve_startup_vault_for_home(
     home_dir: &Path,
     explicit_vault: Option<&Path>,
 ) -> Result<Option<Vault>> {
+    use keystave_core::projects::reopen;
+
+    // An existing index may predate a broken Markdown edit. A new selection
+    // must be replayable before the controller registers it as the default.
+    let replay = |root: &Path| -> Result<Vault> {
+        let revision = reopen::inspection_revision(root)?;
+        let mut vault = Vault::open(root)?;
+        vault.sync_all()?;
+        reopen::verify_inspection(root, Some(&revision))?;
+        Ok(vault)
+    };
     if let Some(v_path) = explicit_vault {
         // Even opening a project may create or migrate its index. Validate the
         // registration before touching a missing or replaced directory.
-        keystave_core::projects::reopen::switchable_id(home_dir, v_path)?;
         let vault = if keystave_core::is_initialized_vault_dir(v_path) {
-            Vault::open(v_path)?
+            reopen::open_registered(home_dir, v_path)?;
+            replay(v_path)?
         } else {
+            reopen::switchable_id(home_dir, v_path)?;
             Vault::init(v_path)?
         };
         return Ok(Some(vault));
@@ -2401,9 +2413,9 @@ fn resolve_startup_vault_for_home(
     if keystave_core::resolve_keystave_home_dir().as_deref() == Some(home_dir) {
         if let Some(default_path) = keystave_core::resolve_default_workspace_vault_path(None) {
             if keystave_core::is_initialized_vault_dir(&default_path)
-                && keystave_core::projects::reopen::check_implicit(home_dir, &default_path).is_ok()
+                && reopen::check_implicit(home_dir, &default_path).is_ok()
             {
-                if let Ok(vault) = Vault::open(&default_path) {
+                if let Ok(vault) = replay(&default_path) {
                     return Ok(Some(vault));
                 }
             }

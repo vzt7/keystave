@@ -164,10 +164,43 @@ fn selected(
         return Ok(DirectoryRegistration::Open);
     };
     ensure!(matches.next().is_none(), "Ambiguous project registration.");
+    // A failed replay must leave the pick valid for a retry. In particular a
+    // legacy directory at its original path must not gain an ID on failure.
+    if matches!(selection, Selection::Repair) {
+        if let Some(id) = registered(row, root, Selection::Inspect)? {
+            return Ok(DirectoryRegistration::Switch(id));
+        }
+        let revision = inspection_revision(root)?;
+        prepare_vault(root, Some(&row.mode), |vault| {
+            vault.overview()?;
+            Ok(())
+        })?;
+        verify_inspection(root, Some(&revision))?;
+    }
     match registered(row, root, selection)? {
         Some(id) => Ok(DirectoryRegistration::Switch(id)),
         None => Ok(DirectoryRegistration::Open),
     }
+}
+
+/// Replay under the mode that the recovered project will use. The temporary
+/// default applies only to metadata without a mode and is never saved to config.
+pub fn prepare_vault<T>(
+    root: &Path,
+    fallback_mode: Option<&str>,
+    prepare: impl FnOnce(&mut Vault) -> Result<T>,
+) -> Result<(Vault, T)> {
+    let mut vault = Vault::open(root)?;
+    let previous_mode = vault.config.vault.default_mode.clone();
+    if let Some(mode) = fallback_mode.map(str::trim).filter(|mode| !mode.is_empty()) {
+        if !metadata(root)?.contains_key("mode") {
+            vault.config.vault.default_mode = mode.to_owned();
+        }
+    }
+    vault.sync_all()?;
+    let prepared = prepare(&mut vault)?;
+    vault.config.vault.default_mode = previous_mode;
+    Ok((vault, prepared))
 }
 
 fn metadata(root: &Path) -> Result<serde_json::Map<String, Value>> {

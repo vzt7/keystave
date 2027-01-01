@@ -114,7 +114,7 @@ When a note changes in a way that conflicts with an earlier decision, Auto-extra
 
 **Moving a project.** Select its new folder and choose **Relocate and Open** to keep the same project ID. You can also select the unavailable project in the picker and choose **Relocate Folder…**. This works even if another project now occupies the old location. If the selected folder changes before you confirm, select it again. A failed check leaves the original registration in place.
 
-**Reopening a legacy project.** If an older project lacks an ID, select its original folder again in the project picker. Keystave can restore the registered ID when the existing project files are compatible. If the folder belongs to a different project, check its location before proceeding.
+**Reopening a legacy project.** If an older project lacks an ID, select its original folder again in the project picker. Keystave restores its registered ID after reading the project. If a Markdown file cannot be read, repair it and retry with the same selection. If the folder belongs to a different project, check its location before proceeding.
 
 **Unsaved conversations.** If a conversation fails to save, cancel and restore access to the project to try again. Choosing **Discard changes** removes the unsaved messages from the conversation immediately. The next message uses the saved history. A new What-If conversation inherits only saved messages from the main conversation. Messages you added on the branch stay there.
 

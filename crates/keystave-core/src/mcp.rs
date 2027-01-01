@@ -266,12 +266,12 @@ pub fn run_mcp_stdio_optional(explicit_vault: Option<&Path>) -> Result<()> {
                 } else {
                     anyhow::bail!("No initialized Keystave project at {}", root.display());
                 };
+                vault.sync_all()?;
                 if crate::projects::resolve_registered_active_project(&local_home).as_deref()
                     != Some(vault.root())
                 {
                     crate::projects::try_record_default_workspace_vault_path(vault.root())?;
                 }
-                vault.sync_all()?;
                 let registry = home.filter(|app| *app == local_home);
                 return Ok(Some((vault, registry)));
             }

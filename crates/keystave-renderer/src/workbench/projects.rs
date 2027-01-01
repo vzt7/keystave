@@ -5,9 +5,7 @@ use std::time::Instant;
 use anyhow::{bail, Result};
 use keystave_core::{
     is_initialized_vault_dir,
-    projects::{
-        open_relocated_project, project_identity_matches, reopen, resolve_registered_project,
-    },
+    projects::{open_relocated_project, reopen, resolve_registered_project},
     read_project_summary, read_registered_projects_in_home, relocate_project_in_home,
     remove_project_from_home, sanitize_project_slug as sanitize_slug, scan_source_tree,
     write_mcp_tray_config_in_home, ModeSchema, SceneLayout, Vault,
@@ -120,10 +118,17 @@ impl WorkbenchController {
             return self.switch_project(&id);
         }
         if existing {
-            let mut next_vault = Vault::open(&candidate_check)?;
+            let revision = reopen::inspection_revision(&candidate_check)?;
+            let missing_meta = !candidate_check
+                .join(".keystave/project.json")
+                .try_exists()?;
+            let fallback = if missing_meta { mode } else { None };
+            let (next_vault, scene) = reopen::prepare_vault(&candidate_check, fallback, |vault| {
+                Ok(vault.compute_layout(self.show_what_if_overlay, true)?)
+            })?;
             let target_root = next_vault.root().to_path_buf();
-            let meta_path = target_root.join(".keystave").join("project.json");
-            if !meta_path.is_file() {
+            reopen::verify_inspection(&target_root, Some(&revision))?;
+            if missing_meta && !target_root.join(".keystave/project.json").try_exists()? {
                 let folder_name = target_root
                     .file_name()
                     .and_then(|s| s.to_str())
@@ -140,9 +145,8 @@ impl WorkbenchController {
                 let desc = description.map(str::trim).unwrap_or("");
                 write_project_meta_json(&target_root, &pid, display_name, resolved_mode, desc)?;
             }
-            next_vault.sync_all()?;
             let id = reopen::mount(&self.home_dir, &target_root)?;
-            return self.activate_opened_vault(id, next_vault);
+            return self.activate_prepared_vault(id, next_vault, scene);
         }
 
         // Uninitialized folder: validate mode BEFORE creating any directory or `.keystave/` files.
@@ -251,6 +255,15 @@ impl WorkbenchController {
         inspection_revision: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
         let trimmed = project_id.trim();
+        let (next_vault, scene) = self.prepare_switch(trimmed, inspection_revision)?;
+        self.activate_prepared_vault(trimmed.to_string(), next_vault, scene)
+    }
+
+    fn prepare_switch(
+        &self,
+        trimmed: &str,
+        inspection_revision: Option<&str>,
+    ) -> Result<(Vault, SceneLayout)> {
         if trimmed.is_empty() {
             bail!("project_id cannot be empty");
         }
@@ -258,9 +271,9 @@ impl WorkbenchController {
             bail!("Project `{trimmed}` is missing, moved or no longer matches its registration. Reopen or relocate the project.");
         };
         reopen::verify_inspection(&target_root, inspection_revision)?;
-        let mut next_vault = Vault::open(&target_root)?;
-        next_vault.sync_all()?;
-        self.activate_opened_vault(trimmed.to_string(), next_vault)
+        reopen::prepare_vault(&target_root, None, |vault| {
+            Ok(vault.compute_layout(self.show_what_if_overlay, true)?)
+        })
     }
 
     /// Updates a moved project's directory path in `projects.json` and activates it when selected.
@@ -314,13 +327,12 @@ impl WorkbenchController {
             self.mcp_project_scope = "all".to_string();
         }
         if self.active_project_id == trimmed {
-            let remaining = read_registered_projects_in_home(&self.home_dir);
-            if let Some(next_valid) = remaining
-                .iter()
-                .find(|e| project_identity_matches(Path::new(&e.path), &e.project_id))
-            {
-                let next_id = next_valid.project_id.clone();
-                return self.switch_project(&next_id);
+            // A matching ID does not guarantee that configuration, Markdown
+            // and layout are usable. Never leave the removed vault mounted.
+            for entry in read_registered_projects_in_home(&self.home_dir) {
+                if let Ok((vault, scene)) = self.prepare_switch(&entry.project_id, None) {
+                    return self.activate_prepared_vault(entry.project_id, vault, scene);
+                }
             }
             self.vault = None;
             self.active_project_id.clear();

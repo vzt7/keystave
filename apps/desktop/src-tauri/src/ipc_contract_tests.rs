@@ -1586,6 +1586,50 @@ fn explicit_startup_never_reinitializes_missing_or_replaced_registrations() {
 }
 
 #[test]
+fn explicit_startup_replays_before_registering_or_changing_the_default() {
+    for registered in [false, true] {
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let target = temp.path().join("target");
+        let current = temp.path().join("current");
+        let open = |path| TauriHostBridge::open_workspace(home.clone(), Some(path), 640, 360);
+        keystave_core::Vault::init_bare(&target).unwrap();
+        let meta = target.join(".keystave/project.json");
+        if registered {
+            drop(open(&target).unwrap());
+        } else {
+            fs::write(&meta, r#"{"name":"Legacy","extension":42}"#).unwrap();
+        }
+        drop(open(&current).unwrap());
+        let files = [
+            meta.clone(),
+            home.join("projects.json"),
+            home.join("tray-config.json"),
+        ];
+        let snapshot = || files.each_ref().map(|file| fs::read(file).unwrap());
+        let before = snapshot();
+        let bad = target.join(".keystave/cases/bad.md");
+        fs::write(&bad, [0xff]).unwrap();
+        assert!(open(&target).is_err());
+        assert_eq!(snapshot(), before);
+        fs::remove_file(&bad).unwrap();
+        let snap = open(&target)
+            .unwrap()
+            .dispatch_current("snapshot_state", json!({}))
+            .unwrap();
+        assert_eq!(
+            snap["active_project_root"],
+            json!(target.canonicalize().unwrap())
+        );
+        let metadata: Value = serde_json::from_slice(&fs::read(&meta).unwrap()).unwrap();
+        assert_eq!(metadata["project_id"], snap["active_project_id"]);
+        if !registered {
+            assert_eq!(metadata["extension"], 42);
+        }
+    }
+}
+
+#[test]
 fn picking_a_moved_project_requires_an_explicit_rechecked_relocation() {
     let temp = TempDir::new().unwrap();
     let home = temp.path().join("home");

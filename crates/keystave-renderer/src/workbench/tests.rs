@@ -495,6 +495,92 @@ fn selecting_a_registered_legacy_directory_recovers_only_its_missing_identity() 
 }
 
 #[test]
+fn fixing_bad_markdown_allows_retry_of_the_same_legacy_pick() {
+    for (registered, metadata) in [(true, true), (true, false), (false, false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let root = tmp.path().join("legacy");
+        let mut wb = WorkbenchController::new_with_home(home.clone(), None, 640, 360).unwrap();
+        let original = wb
+            .open_or_init_project_directory(&root, None, None, None)
+            .unwrap()
+            .active_project_id;
+        if !registered {
+            wb.remove_project_from_registry(&original).unwrap();
+        }
+        let active = wb
+            .open_or_init_project_directory(&tmp.path().join("other"), None, None, None)
+            .unwrap()
+            .active_project_id;
+        let meta = root.join(".keystave/project.json");
+        if metadata {
+            fs::write(&meta, r#"{"name":"Legacy","extension":42}"#).unwrap();
+        } else {
+            fs::remove_file(&meta).unwrap();
+        }
+        let before = fs::read(&meta).ok();
+        let registry = home.join("projects.json");
+        let rows = fs::read(&registry).unwrap();
+        let bad = root.join(".keystave/cases/bad.md");
+        fs::write(&bad, [0xff, 0xfe]).unwrap();
+        let pick = wb.inspect_project_directory(&root).unwrap();
+        assert!(wb
+            .open_or_init_project_directory(&root, None, None, None)
+            .is_err());
+        assert_eq!(fs::read(&meta).ok(), before);
+        assert_eq!(fs::read(&registry).unwrap(), rows);
+        assert_eq!(wb.snapshot_state().unwrap().active_project_id, active);
+        fs::remove_file(&bad).unwrap();
+        assert_eq!(
+            wb.inspect_project_directory(&root)
+                .unwrap()
+                .inspection_revision,
+            pick.inspection_revision
+        );
+        let snap = wb
+            .open_or_init_project_directory(&root, None, None, None)
+            .unwrap();
+        let restored: Value = serde_json::from_slice(&fs::read(&meta).unwrap()).unwrap();
+        assert_eq!(restored["project_id"], snap.active_project_id);
+        if registered {
+            assert_eq!(snap.active_project_id, original);
+        }
+        if metadata {
+            assert_eq!(restored["extension"], 42);
+        }
+    }
+}
+
+#[test]
+fn removing_active_project_skips_damaged_backups_or_opens_empty_workspace() {
+    for another in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let mut wb = WorkbenchController::new_with_home(home.clone(), None, 640, 360).unwrap();
+        let mut open = |name: &str| {
+            wb.open_or_init_project_directory(&tmp.path().join(name), None, None, None)
+                .unwrap()
+                .active_project_id
+        };
+        let invalid = open("invalid");
+        let broken = open("broken");
+        let expected = another.then(|| open("healthy"));
+        let active = open("active");
+        fs::write(tmp.path().join("invalid/.keystave/config.toml"), "[broken").unwrap();
+        fs::write(tmp.path().join("broken/.keystave/cases/bad.md"), [0xff]).unwrap();
+        let snap = wb.remove_project_from_registry(&active).unwrap();
+        assert_eq!(snap.has_active_project, another);
+        assert_eq!(snap.active_project_id, expected.as_deref().unwrap_or(""));
+        assert_eq!(read_mcp_tray_config_in_home(&home).1, expected);
+        assert!(!snap.projects.iter().any(|p| p.project_id == active));
+        for id in [invalid, broken] {
+            assert!(snap.projects.iter().any(|p| p.project_id == id));
+        }
+        assert!(tmp.path().join("active/.keystave/project.json").is_file());
+    }
+}
+
+#[test]
 fn failed_relocation_does_not_claim_a_broken_copy_or_change_the_active_project() {
     // Direct picker, manual relocation from onboarding, and the manual
     // picker while another project stays active all share the same checks.

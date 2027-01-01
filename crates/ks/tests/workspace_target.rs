@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 
 use keystave_core::{
     read_registered_projects_in_home, register_project_in_home, update_active_project_id_in_home,
-    Vault,
+    write_registered_projects_in_home, Vault,
 };
 use tempfile::TempDir;
 
@@ -114,6 +114,34 @@ fn an_offline_enclosing_project_stops_implicit_undo() {
         std::os::unix::fs::symlink(base.join("missing"), other.join(".keystave")).unwrap();
         check(&other);
     }
+}
+
+#[test]
+fn an_offline_project_registered_under_an_alias_stops_implicit_undo() {
+    let temp = TempDir::new().unwrap();
+    let base = temp.path();
+    let offline = note(base, "beta");
+    let active = note(base, "alpha");
+    let inbox = offline.join("Inbox");
+    fs::create_dir(&inbox).unwrap();
+    let home = base.join("profile");
+    let mut entries = read_registered_projects_in_home(&home);
+    let root = fs::canonicalize(&offline).unwrap();
+    let row = entries
+        .iter_mut()
+        .find(|row| Path::new(&row.path) == root)
+        .unwrap();
+    // Make the spelling differ even on platforms without Windows verbatim paths.
+    let alias = inbox.join("..");
+    assert_eq!(fs::canonicalize(&alias).unwrap(), root);
+    row.path = alias.to_str().unwrap().into();
+    write_registered_projects_in_home(&home, &entries).unwrap();
+    fs::rename(offline.join(".keystave"), base.join("offline")).unwrap();
+
+    let result = cli(base).current_dir(inbox).arg("undo").output().unwrap();
+    assert!(!result.status.success());
+    assert_eq!(fs::read_to_string(active.join("note.md")).unwrap(), "alpha");
+    assert_eq!(fs::read_to_string(offline.join("note.md")).unwrap(), "beta");
 }
 
 #[test]

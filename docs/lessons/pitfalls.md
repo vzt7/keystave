@@ -487,3 +487,6 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 
 ### [PIT-131] Unreadable tray settings redirect MCP
 - Require a complete selection before routing. See `agentic_mcp_e2e.rs` and `semantic_recall.rs`.
+
+### [PIT-132] Undo skips an offline project
+- Match raw and canonical ancestor paths. See `workspace_target.rs`.

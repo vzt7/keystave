@@ -324,10 +324,19 @@ pub(crate) fn workspace_target(explicit_vault: Option<&Path>) -> Option<Workspac
     }
     let cwd = std::env::current_dir().ok()?;
     let home = resolve_keystave_home_dir();
-    let registered = home
-        .as_deref()
-        .map(read_registered_projects_in_home)
-        .unwrap_or_default();
+    let registered = std::cell::LazyCell::new(|| {
+        let mut roots = std::collections::HashSet::new();
+        if let Some(home) = home.as_deref() {
+            for entry in read_registered_projects_in_home(home) {
+                let path = PathBuf::from(entry.path);
+                if let Ok(resolved) = fs::canonicalize(&path) {
+                    roots.insert(resolved);
+                }
+                roots.insert(path);
+            }
+        }
+        roots
+    });
     for root in cwd.ancestors() {
         let dir = root.join(".keystave");
         // An unreadable directory or dangling mount must not make us skip a
@@ -344,7 +353,11 @@ pub(crate) fn workspace_target(explicit_vault: Option<&Path>) -> Option<Workspac
                 }
             }
         }
-        if registered.iter().any(|e| Path::new(&e.path) == root) {
+        // Windows may report C:\... for the cwd and \\?\C:\... in the registry.
+        // Check both spellings before walking past an offline project.
+        if registered.contains(root)
+            || (!registered.is_empty() && registered.contains(&fs::canonicalize(root).ok()?))
+        {
             return None;
         }
     }

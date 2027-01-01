@@ -94,13 +94,23 @@ function ensureSessionFeedBinding(key: string): AgentChatMessage[] {
 
 type TranscriptMessages = Parameters<typeof buildFeedFromTranscript>[0];
 
-// The first successful read can be a retry made by a prompt. Keep that prompt's
-// live objects (including placeholders, notices and confirmations) after the history.
-piAgentRuntime.onTranscriptLoaded((key, transcript) => {
+piAgentRuntime.onTranscriptChange((key, transcript) => {
+  if (transcript === null) {
+    sessionFeeds.delete(key);
+    if (key !== getActiveAgentSessionKey()) return;
+    wb.agentChatHistory = [];
+    sessionFeeds.set(key, wb.agentChatHistory);
+    bumpAgentFeed();
+    renderAgentChatFeed(true);
+    return;
+  }
+  // A prompt can race an initial read, retry or reload after discard. Keep
+  // its placeholders, notices and confirmations after the saved history.
   const feed = sessionFeeds.get(key);
-  if (!feed?.length) return;
+  const visible = feed === wb.agentChatHistory && key === getActiveAgentSessionKey();
+  if (!feed || (!feed.length && !visible)) return;
   feed.unshift(...buildFeedFromTranscript(transcript as TranscriptMessages));
-  if (feed === wb.agentChatHistory && key === getActiveAgentSessionKey()) {
+  if (visible) {
     bumpAgentFeed();
     renderAgentChatFeed(true);
   }
@@ -224,7 +234,7 @@ export function syncAgentProjectScope() {
     sessionFeeds.set(key, nextFeed);
     wb.agentChatHistory = nextFeed;
     bumpAgentFeed();
-    if (!earlier) void restoreBranchFeed(wb.SNAP.active_project_id, activeBranch, session.conversationId, notice.id);
+    if (!earlier?.length) void restoreBranchFeed(wb.SNAP.active_project_id, activeBranch, session.conversationId, notice.id);
   }
   bindAgentComposer(piAgentRuntime.getActiveConversationId(agentLoadedProjectId, activeBranch));
 }

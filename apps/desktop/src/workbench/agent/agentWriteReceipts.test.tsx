@@ -213,6 +213,54 @@ test("a project switch waits for the desktop write and retries a failed save und
   });
 });
 
+test.each(["active", "background"])("discard restores only the %s failed conversation and preserves composer drafts", async mode => {
+  const adapter = (piAgentRuntime as unknown as { adapter: KeystavePiHostAdapter }).adapter;
+  const relay = adapter.relayLlmStream;
+  const config = piAgentRuntime.getEndpointConfig();
+  const id = "discard-" + mode;
+  let reads = 0;
+  invoke.mockImplementation(async (name, args) => {
+    if (name === "agent_session_save") throw new Error("disk full");
+    if (name !== "agent_session_load" || args.conversationId !== id) return [];
+    return [{ role: "user", content: ++reads === 1 ? "original" : "latest saved" }];
+  });
+  adapter.relayLlmStream = async () => ({
+    status: 200, body: { choices: [{ message: { content: "unsaved answer" }, finish_reason: "stop" }] },
+  });
+  document.body.innerHTML = '<div id="agent-chat-feed"></div><textarea id="agent-composer-input"></textarea>';
+  const input = document.querySelector("textarea")!;
+  const visible = () => wb.agentChatHistory.map(m => m.userText ?? m.markdownBody);
+  try {
+    piAgentRuntime.setEndpointConfig({ enabled: true, provider: "openai", modelId: "mock" });
+    await switchAgentConversation(id);
+    await submitAgentPrompt("unsaved question");
+    expect(visible()).toEqual(["original", "unsaved question", "unsaved answer"]);
+    input.value = "my next draft";
+    if (mode === "background") {
+      startAgentConversation();
+      pushAgentMessage({ role: "user", userText: "other thread", htmlBody: "other thread" });
+    }
+    expect((await callIpcResult("switch_project", { project_id: "B" })).error).toContain("disk full");
+    expect(wb.actionConfirmModalState.actionKey).toBe("agent-unsaved-sessions");
+    await confirmActionConfirmModal();
+    expect(piAgentRuntime.hasPendingSessionWrites("A")).toBe(false);
+    if (mode === "background") {
+      expect(visible()).toEqual(["other thread"]);
+      await switchAgentConversation(id);
+    }
+    await vi.waitFor(() => expect(visible()).toEqual(["latest saved"]));
+    expect(input.value).toBe("my next draft");
+    expect(document.getElementById("agent-chat-feed")!.textContent).not.toContain("unsaved");
+    startAgentConversation();
+    await switchAgentConversation(id);
+    expect(visible()).toEqual(["latest saved"]);
+    expect(reads).toBe(2);
+  } finally {
+    piAgentRuntime.setEndpointConfig(config);
+    adapter.relayLlmStream = relay;
+  }
+});
+
 test.each(["initial", "retry"])("a prompt during the %s read keeps earlier messages above the live feed exactly once", async mode => {
   const adapter = (piAgentRuntime as unknown as { adapter: KeystavePiHostAdapter }).adapter;
   const relay = adapter.relayLlmStream;

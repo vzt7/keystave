@@ -932,23 +932,136 @@ test("a save retry retains the newest snapshot, and a confirmed delete cancels i
   assert.equal(store.saves.length, 1);
 });
 
+function failSessionSaves(store: ReturnType<typeof memoryStore>) {
+  const save = store.sessionStore.save;
+  store.sessionStore.save = async () => { throw new Error("disk full"); };
+  let discard!: () => Promise<void>;
+  store.sessionStore.onSaveBlocked = (_, callback) => { discard = callback; };
+  return { discard: () => discard(), recover: () => { store.sessionStore.save = save; } };
+}
+
+for (const variant of ["turn", "reset", "new thread"]) {
+  test(`discarding a failed ${variant} restores the disk transcript for later prompts and saves`, async () => {
+    const { requests, relayLlmStream } = sseResponder(["reply", "again"].map(content => [delta({ content }, "stop")]));
+    const store = memoryStore({ "p::main::default": [{ role: "user", content: "on disk" }] });
+    const { discard, recover } = failSessionSaves(store);
+    const live = { project_id: "p", project_root: "/p" };
+    const runtime = runtimeWith(relayLlmStream, live);
+    (runtime as any).adapter.sessionStore = store.sessionStore;
+    await runtime.openLatestConversation("p", "main");
+    const id = variant === "new thread" ? runtime.startConversation("p", "main", "unsaved title") : "default";
+    if (variant === "reset") runtime.resetCurrentBranchSession();
+    else await runtime.runPrompt("abandoned message");
+    await assert.rejects(runtime.flushSessionWrites("p", "/p", { beforeLeave: true }), /disk full/);
+    await discard();
+    assert.equal(runtime.hasPendingSessionWrites("p"), false);
+    assert.equal(store.saves.length, 0);
+    assert.equal(runtime.getActiveConversationTitle("p", "main"), variant === "new thread" ? "" : "on disk");
+    Object.assign(live, { project_id: "other", project_root: "/other" });
+    runtime.syncSessionBranch("other", "main");
+    Object.assign(live, { project_id: "p", project_root: "/p" });
+    runtime.syncSessionBranch("p", "main");
+    await runtime.openLatestConversation("p", "main");
+    recover();
+    await runtime.runPrompt("new request");
+    await runtime.flushSessionWrites();
+    const expected = variant === "new thread" ? ["new request"] : ["on disk", "new request"];
+    const sent = requests.at(-1)!.body.messages;
+    assert.match(sent[0].content, /Keystave/);
+    assert.deepEqual(sent.slice(1).map((m: any) => m.content), expected);
+    const saved = store.files.get("p::main::" + id)!;
+    assert.equal(saved.length, expected.length + 1);
+    assert.doesNotMatch(JSON.stringify(saved), /abandoned message/);
+    if (variant !== "new thread") assert.equal(saved[0].content, "on disk");
+  });
+}
+
+test("a prompt during discard reload shares the fresh read and retains the last saved title", async () => {
+  const { requests, relayLlmStream } = sseResponder(["saved", "lost", "new"].map(content => [delta({ content }, "stop")]));
+  const store = memoryStore();
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  runtime.startConversation("p", "main", "saved title");
+  await runtime.runPrompt("first");
+  await runtime.flushSessionWrites();
+  const { discard, recover } = failSessionSaves(store);
+  await runtime.runPrompt("second");
+  await assert.rejects(runtime.flushSessionWrites("p", "", { beforeLeave: true }), /disk full/);
+  let resume!: () => void;
+  const paused = new Promise<void>(resolve => { resume = resolve; });
+  const load = store.sessionStore.load;
+  let loads = 0;
+  store.sessionStore.load = async (...args) => {
+    loads++;
+    await paused;
+    return load(...args);
+  };
+  recover();
+  const restoring = discard();
+  const sending = runtime.runPrompt("third");
+  await settle();
+  assert.equal(loads, 1);
+  assert.equal(requests.length, 2);
+  resume();
+  await Promise.all([restoring, sending]);
+  await runtime.flushSessionWrites();
+  assert.deepEqual(requests[2].body.messages.slice(1).map((m: any) => m.content), ["first", "saved", "third"]);
+  assert.equal(runtime.getActiveConversationTitle("p", "main"), "saved title");
+});
+
+test("a failed reload after discard blocks writing until a fresh read succeeds", async () => {
+  const { requests, relayLlmStream } = sseResponder(["answer", "next"].map(content => [delta({ content }, "stop")]));
+  const store = memoryStore();
+  const { load } = store.sessionStore;
+  const { discard, recover } = failSessionSaves(store);
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("abandoned message");
+  await assert.rejects(runtime.flushSessionWrites("p", "", { beforeLeave: true }), /disk full/);
+  store.sessionStore.load = async () => { throw new Error("unreadable"); };
+  recover();
+  await discard();
+  assert.throws(() => runtime.resetCurrentBranchSession(), /not loaded/);
+  await assert.rejects(runtime.runPrompt("blocked"), /unreadable/);
+  assert.equal(requests.length, 1);
+  assert.equal(store.saves.length, 0);
+  store.files.set("p::main::default", [{ role: "user", content: "latest disk history" }]);
+  store.sessionStore.load = load;
+  await runtime.runPrompt("continue");
+  await runtime.flushSessionWrites();
+  assert.deepEqual(requests[1].body.messages.slice(1).map((m: any) => m.content), ["latest disk history", "continue"]);
+  assert.equal(store.saves[0].messages[0].content, "latest disk history");
+});
+
+test("old discard consent cannot clear a running turn or newer memory-only history", async () => {
+  const { relayLlmStream } = sseResponder(["first", "second"].map(content => [delta({ content }, "stop")]));
+  const store = memoryStore();
+  const { discard } = failSessionSaves(store);
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("one");
+  await assert.rejects(runtime.flushSessionWrites("p", "", { beforeLeave: true }), /disk full/);
+  store.sessionStore.isReadOnly = () => true;
+  const turning = runtime.runPrompt("two");
+  await discard();
+  assert.ok(runtime.hasPendingSessionWrites("p"));
+  await turning;
+  await discard();
+  assert.ok(runtime.hasPendingSessionWrites("p"));
+  assert.match(JSON.stringify(runtime.agent.state.messages), /one.*two/);
+});
+
 test("discard consent only releases the specific failed snapshot the user reviewed", async () => {
   const { relayLlmStream } = sseResponder(["first", "second"].map(content => [delta({ content }, "stop")]));
   const store = memoryStore();
-  const save = store.sessionStore.save;
-  store.sessionStore.save = async () => { throw new Error("unavailable"); };
-  let discard!: () => void;
-  store.sessionStore.onSaveBlocked = (_sessions, callback) => { discard = callback; };
+  const { discard, recover } = failSessionSaves(store);
   const runtime = runtimeWithStore(relayLlmStream, store);
   await runtime.runPrompt("one");
   const release = new AbortController();
-  await assert.rejects(runtime.prepareSessionRelease(release.signal), /unavailable/);
+  await assert.rejects(runtime.prepareSessionRelease(release.signal), /disk full/);
   release.abort();
   await runtime.runPrompt("two");
-  await assert.rejects(runtime.flushSessionWrites(), /unavailable/);
-  discard();
+  await assert.rejects(runtime.flushSessionWrites(), /disk full/);
+  await discard();
   assert.ok(runtime.hasPendingSessionWrites("p"));
-  store.sessionStore.save = save;
+  recover();
   await runtime.flushSessionWrites();
   assert.deepEqual(store.saves.map(s => s.messages.length), [4]);
 });

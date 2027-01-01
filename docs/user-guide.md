@@ -112,6 +112,8 @@ When a note changes in a way that conflicts with an earlier decision, Auto-extra
 
 **Reopening a legacy project.** If an older project lacks an ID, select its original folder again in the project picker. Keystave can restore the registered ID when the existing project files are compatible. If the folder belongs to a different project, check its location before proceeding.
 
+**Unsaved conversations.** If a conversation fails to save, cancel and restore access to the project to try again. Choosing **Discard changes** removes the unsaved messages from the conversation immediately. The next message uses the saved history.
+
 Keystave leaves your files in place. The local `.keystave/` folder holds structured Markdown, alternative scenarios and a search index you can rebuild. You can still use your editor, Git and backups.
 
 Extraction saves each topic as a separate Markdown file under `.keystave/cases/`. One note can contribute to several topics and multiple notes can share a topic. Original notes and manually created cases stay intact. Existing points keep their IDs and files, including older points in `.keystave/cases/organized-notes.md`. An upgrade alone does not resend those notes. Missing sources, manually edited nodes and uncertain matches may need review. A point can remain visible while a disputed causal link is inactive.

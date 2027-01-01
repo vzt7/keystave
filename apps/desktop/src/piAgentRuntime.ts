@@ -233,7 +233,7 @@ export interface PiSessionStore {
   /** A newer project can be read, but its current conversation stays in memory. */
   isReadOnly?: () => boolean;
   /** A user-initiated departure was vetoed. Only explicit consent can release these failed snapshots. */
-  onSaveBlocked?: (sessions: readonly SessionRef[], discard: () => void) => void;
+  onSaveBlocked?: (sessions: readonly SessionRef[], discard: () => Promise<void>) => void;
   load: (projectId: string, branchId: string, conversationId: string, projectRoot?: string) => Promise<AgentMessage[]>;
   /** `title` replaces the stored title; without it the host keeps the one it has. */
   save: (
@@ -603,7 +603,7 @@ export class KeystavePiAgentRuntime {
   private deletedSessions = new Set<string>();
   private windowRelease?: AbortSignal;
   private changingProject = false;
-  private transcriptListeners = new Set<(key: string, messages: AgentMessage[]) => void>();
+  private transcriptListeners = new Set<(key: string, messages: AgentMessage[] | null) => void>();
   /** Sessions used in this run; a late restore never overwrites them. */
   private promptedSessionKeys = new Set<string>();
   /** Runtime-wide subscribers forwarded from every session's `Agent`. */
@@ -697,8 +697,8 @@ export class KeystavePiAgentRuntime {
     return () => this.busyListeners.delete(listener);
   }
 
-  /** A successful read may finish after the composer has added live messages. */
-  public onTranscriptLoaded(listener: (key: string, messages: AgentMessage[]) => void): () => void {
+  /** Null invalidates a discarded feed. A later successful read may race a live prompt. */
+  public onTranscriptChange(listener: (key: string, messages: AgentMessage[] | null) => void): () => void {
     this.transcriptListeners.add(listener);
     return () => this.transcriptListeners.delete(listener);
   }
@@ -1215,6 +1215,16 @@ export class KeystavePiAgentRuntime {
     return [...live, ...withTitles];
   }
 
+  /** A delete or discard must also forget the language model's cached summary and read result. */
+  private clearSessionContent(key: string) {
+    this.sessionAgents.delete(key);
+    this.branchSessionTree.delete(key);
+    this.compactions.delete(key);
+    this.conversationTitles.delete(key);
+    this.sessionLoads.delete(key);
+    this.promptedSessionKeys.delete(key);
+  }
+
   /**
    * Deletes a conversation of `(projectId, branchId)`. Deleting the open one leaves a new, empty
    * conversation open. Refused only while that specific conversation is actively replying.
@@ -1239,15 +1249,10 @@ export class KeystavePiAgentRuntime {
     }
     const wasActive = key === this.activeSessionKey;
     this.deletedSessions.add(key);
-    this.sessionAgents.delete(key);
-    this.branchSessionTree.delete(key);
-    this.compactions.delete(key);
-    this.conversationTitles.delete(key);
+    this.clearSessionContent(key);
     this.listedTitles.delete(key);
     this.sessionRefs.delete(key);
-    this.sessionLoads.delete(key);
     this.unreadSessions.delete(key);
-    this.promptedSessionKeys.delete(key);
     // The user may have switched projects or branches while the disk was busy.
     if (this.getActiveConversationId(projectId, branchId, origin.project_root) !== conversationId) return;
     const fresh = newConversationId();
@@ -1352,6 +1357,10 @@ export class KeystavePiAgentRuntime {
     if (existingAgent && !existingAgent.state.isStreaming && !this.runningTurns.get(key)?.streamingStarted) {
       existingAgent.state.messages = messages.slice();
     }
+    this.notifyTranscriptChange(key, stored);
+  }
+
+  private notifyTranscriptChange(key: string, stored: AgentMessage[] | null) {
     for (const listener of this.transcriptListeners) {
       try {
         listener(key, stored);
@@ -1420,10 +1429,27 @@ export class KeystavePiAgentRuntime {
     const failed = [...this.failedSaves].filter(([key]) => applies(key));
     if (!failed.length) return;
     if (options?.beforeLeave && !options.signal?.aborted) {
-      this.adapter.sessionStore?.onSaveBlocked?.(failed.map(([key]) => this.sessionRefs.get(key)!), () => {
-        // A newer failed turn, retry or delete must never be discarded by a stale dialog.
-        for (const [key, snapshot] of failed) {
-          if (this.failedSaves.get(key) === snapshot && !this.sessionWrites.has(key)) this.failedSaves.delete(key);
+      const reviewed = failed.map(([key, snapshot]) => ({
+        key, snapshot, ref: this.sessionRefs.get(key)!, last: this.getSessionMessages(key).at(-1),
+      }));
+      this.adapter.sessionStore?.onSaveBlocked?.(reviewed.map(item => item.ref), async () => {
+        // A memory-only turn can advance the conversation without queuing a new save.
+        let active: SessionRef | undefined;
+        for (const { key, snapshot, ref, last } of reviewed) {
+          if (this.failedSaves.get(key) !== snapshot || this.sessionWrites.has(key) ||
+              this.isSessionBusyKey(key) || this.getSessionMessages(key).at(-1) !== last) continue;
+          const baseline = this.systemBaseline(this.sessionAgents.get(key));
+          this.failedSaves.delete(key);
+          this.clearSessionContent(key);
+          this.branchSessionTree.set(key, baseline);
+          this.unreadSessions.add(key);
+          if (key === this.activeSessionKey) active = ref;
+          this.notifyTranscriptChange(key, null);
+        }
+        // Re-read only the visible conversation. Other roots may be unavailable.
+        // An unreadable file keeps the usual retry-before-send/reset protection.
+        if (active && active.projectRoot === this.sessionRoot(active.projectId)) {
+          await this.requireTranscript(active, sessionKeyOf(active)).catch(() => {});
         }
       });
     }
@@ -1464,9 +1490,11 @@ export class KeystavePiAgentRuntime {
     if (!store || !ref || this.deletedSessions.has(key) || this.deletingSessions.has(key)) return;
     const messages = prepareTranscriptForSave((this.branchSessionTree.get(key) ?? []) as any[], MAX_SAVED_MESSAGES);
     const title = this.conversationTitles.get(key);
-    this.saveSnapshot(key, () => store.save(
-      ref.projectId, ref.branchId, ref.conversationId, messages as AgentMessage[], title, projectRoot,
-    ));
+    this.saveSnapshot(key, async () => {
+      await store.save(ref.projectId, ref.branchId, ref.conversationId, messages as AgentMessage[], title, projectRoot);
+      if (!messages.length) this.listedTitles.delete(key);
+      else if (title) this.listedTitles.set(key, title);
+    });
   }
 
   private contextWindow(): number {

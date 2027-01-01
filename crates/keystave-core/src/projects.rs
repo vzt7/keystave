@@ -14,6 +14,7 @@ use crate::{OverviewResponse, ProjectSummary, Vault};
 mod home;
 mod metadata;
 mod registry;
+pub mod reopen;
 pub use registry::{read_registered_projects_in_home, write_registered_projects_in_home};
 mod tray;
 
@@ -239,7 +240,7 @@ pub fn remove_project_from_home(ks_home: &Path, project_id: &str) -> Result<bool
     if removed {
         let next = entries
             .iter()
-            .find(|e| is_initialized_vault_dir(Path::new(&e.path)))
+            .find(|e| project_identity_matches(Path::new(&e.path), &e.project_id))
             .map(|e| e.project_id.clone());
         registry.save()?;
         let (scope, active_pid, icon_mode, menu_status) = read_mcp_tray_config_in_home(ks_home);
@@ -388,7 +389,12 @@ fn project_summary(
     };
     let active = current
         .and_then(|(root, overview)| (!path_missing && root_path == root).then_some(overview));
-    let loaded = if !path_missing && active.is_none() {
+    // Opening a vault can initialize or migrate its index. Folder inspection
+    // cannot authorize that for a legacy project without an identity.
+    let identified = metadata["project_id"]
+        .as_str()
+        .is_some_and(|id| !id.trim().is_empty());
+    let loaded = if identified && !path_missing && active.is_none() {
         Vault::open(project_root).and_then(|v| v.overview()).ok()
     } else {
         None
@@ -448,7 +454,8 @@ fn project_list(
         .into_iter()
         .map(|entry| {
             let p = PathBuf::from(&entry.path);
-            if is_initialized_vault_dir(&p) {
+            // Listing must not open a different project at an old path.
+            if project_identity_matches(&p, &entry.project_id) {
                 let fallback_name = if entry.name.is_empty() {
                     &entry.project_id
                 } else {
@@ -477,7 +484,7 @@ fn project_list(
                     node_count: 0,
                     edge_count: 0,
                     root_path: entry.path,
-                    path_missing: true,
+                    path_missing: !is_initialized_vault_dir(&p),
                 }
             }
         })

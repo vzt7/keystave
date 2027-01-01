@@ -92,11 +92,11 @@ fn malformed_or_future_metadata_is_never_overwritten() {
 }
 
 #[test]
-fn removing_the_active_project_skips_missing_paths_and_keeps_tray_preferences() {
+fn removing_the_active_project_skips_missing_and_replaced_projects_and_keeps_tray_preferences() {
     let tmp = tempdir().unwrap();
     let home = tmp.path().join("host");
     let mut ids = Vec::new();
-    for name in ["active", "missing", "available"] {
+    for name in ["active", "missing", "replaced", "legacy", "available"] {
         let root = tmp.path().join(name);
         Vault::init_bare(&root).unwrap();
         ids.push(
@@ -106,6 +106,10 @@ fn removing_the_active_project_skips_missing_paths_and_keeps_tray_preferences() 
         );
     }
     fs::rename(tmp.path().join("missing"), tmp.path().join("moved")).unwrap();
+    let replaced = tmp.path().join("replaced/.keystave/project.json");
+    fs::write(&replaced, r#"{"project_id":"different"}"#).unwrap();
+    let legacy = tmp.path().join("legacy/.keystave/project.json");
+    fs::remove_file(&legacy).unwrap();
     keystave_core::write_mcp_tray_config_in_home(&home, &ids[0], Some(&ids[0]), "project", true)
         .unwrap();
     assert!(projects::remove_project_from_home(&home, &ids[0]).unwrap());
@@ -113,11 +117,20 @@ fn removing_the_active_project_skips_missing_paths_and_keeps_tray_preferences() 
         keystave_core::read_mcp_tray_config_in_home(&home),
         (
             "all".to_owned(),
-            Some(ids[2].clone()),
+            Some(ids[4].clone()),
             "project".to_owned(),
             true
         )
     );
     assert!(tmp.path().join("active/.keystave/project.json").is_file());
     assert!(!mcp::remove_project_from_home(&home, &ids[0]).unwrap());
+    assert!(projects::remove_project_from_home(&home, &ids[4]).unwrap());
+    assert!(keystave_core::read_mcp_tray_config_in_home(&home)
+        .1
+        .is_none());
+    assert!(!legacy.exists());
+    assert_eq!(
+        fs::read_to_string(replaced).unwrap(),
+        r#"{"project_id":"different"}"#
+    );
 }

@@ -657,14 +657,9 @@ impl TauriHostBridge {
     }
 
     pub fn open_or_init(vault_root: impl AsRef<Path>, width: u32, height: u32) -> Result<Self> {
-        let root = vault_root.as_ref();
-        let vault = if keystave_core::is_initialized_vault_dir(root) {
-            Vault::open(root)?
-        } else {
-            Vault::init(root)?
-        };
-        let controller = WorkbenchController::new(vault, width, height)?;
-        Self::from_controller(controller)
+        let root = std::path::absolute(vault_root)?;
+        let home = keystave_core::effective_ks_home_for_vault(&root);
+        Self::open_workspace(home, Some(&root), width, height)
     }
 
     fn from_controller(mut controller: WorkbenchController) -> Result<Self> {
@@ -2339,6 +2334,9 @@ fn resolve_startup_vault_for_home(
     explicit_vault: Option<&Path>,
 ) -> Result<Option<Vault>> {
     if let Some(v_path) = explicit_vault {
+        // Even opening a project may create or migrate its index. Validate the
+        // registration before touching a missing or replaced directory.
+        keystave_core::projects::reopen::switchable_id(home_dir, v_path)?;
         let vault = if keystave_core::is_initialized_vault_dir(v_path) {
             Vault::open(v_path)?
         } else {
@@ -2361,7 +2359,9 @@ fn resolve_startup_vault_for_home(
 
     if keystave_core::resolve_keystave_home_dir().as_deref() == Some(home_dir) {
         if let Some(default_path) = keystave_core::resolve_default_workspace_vault_path(None) {
-            if keystave_core::is_initialized_vault_dir(&default_path) {
+            if keystave_core::is_initialized_vault_dir(&default_path)
+                && keystave_core::projects::reopen::check_implicit(home_dir, &default_path).is_ok()
+            {
                 if let Ok(vault) = Vault::open(&default_path) {
                     return Ok(Some(vault));
                 }

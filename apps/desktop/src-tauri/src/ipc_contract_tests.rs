@@ -1284,6 +1284,50 @@ fn desktop_restart_never_reselects_an_unrelated_project_for_cli_or_mcp() {
 }
 
 #[test]
+fn explicit_startup_never_reinitializes_missing_or_replaced_registrations() {
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("home");
+    let root = temp.path().join("active");
+    let open = || TauriHostBridge::open_workspace(home.clone(), Some(&root), 640, 360);
+    drop(open().unwrap());
+    let file = home.join("projects.json");
+    let registry = fs::read(&file).unwrap();
+    let tray = fs::read(home.join("tray-config.json")).unwrap();
+    fs::rename(&root, temp.path().join("moved")).unwrap();
+    assert!(open().is_err());
+    assert!(!root.exists());
+    let replacement = keystave_core::Vault::init_bare(&root).unwrap();
+    let metadata = root.join(".keystave/project.json");
+    let bytes = fs::read(&metadata).unwrap();
+    drop(replacement);
+    let graph = root.join(".keystave/graph.sqlite");
+    fs::remove_file(&graph).unwrap();
+    let startup = TauriHostBridge::open_workspace(home.clone(), None, 640, 360).unwrap();
+    let state = startup
+        .dispatch_current("snapshot_state", json!({}))
+        .unwrap();
+    assert_eq!(state["has_active_project"], false);
+    assert!(
+        !graph.exists(),
+        "listing must not initialize a different project"
+    );
+    drop(startup);
+    assert!(open().is_err());
+    assert!(
+        !graph.exists(),
+        "must reject before opening a different project"
+    );
+    assert_eq!(fs::read(metadata).unwrap(), bytes);
+    assert_eq!(fs::read(&file).unwrap(), registry);
+    assert_eq!(fs::read(home.join("tray-config.json")).unwrap(), tray);
+    let fresh = temp.path().join("fresh");
+    fs::write(&file, "[{}]").unwrap();
+    assert!(TauriHostBridge::open_workspace(home, Some(&fresh), 640, 360).is_err());
+    assert!(!fresh.exists());
+    assert_eq!(fs::read_to_string(file).unwrap(), "[{}]");
+}
+
+#[test]
 fn desktop_switch_and_external_poll_reject_a_replaced_project() {
     let tmp = TempDir::new().unwrap();
     let home = tmp.path().join("home");

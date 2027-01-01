@@ -415,6 +415,149 @@ fn imported_principles_keep_their_set_id_and_original_path_even_when_empty() {
 }
 
 #[test]
+fn selecting_a_registered_legacy_directory_recovers_only_its_missing_identity() {
+    for (no_metadata, blank_id) in [(false, false), (false, true), (true, false)] {
+        let ws = tempfile::tempdir().unwrap();
+        let home = ws.path().join("host");
+        let root = ws.path().join("notes");
+        let mut wb = WorkbenchController::new_with_home(home.clone(), None, 640, 360).unwrap();
+        let id = wb
+            .open_or_init_project_directory(
+                &root,
+                Some("Original"),
+                Some("adr_architect"),
+                Some("Retain this"),
+            )
+            .unwrap()
+            .active_project_id;
+        drop(wb);
+        let path = root.join(".keystave/project.json");
+        let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("project_id");
+        if blank_id {
+            old["project_id"] = json!("  ");
+        }
+        old["name"] = json!("Name on disk");
+        old["extension"] = json!(["kept"]);
+        old["keystave"]["extra"] = json!(true);
+        if no_metadata {
+            fs::remove_file(&path).unwrap();
+        } else {
+            fs::write(&path, old.to_string()).unwrap();
+        }
+        let graph = root.join(".keystave/graph.sqlite");
+        fs::remove_file(&graph).unwrap();
+        let mut wb = WorkbenchController::new_with_home(home.clone(), None, 640, 360).unwrap();
+        assert!(keystave_core::projects::reopen::check_implicit(&home, &root).is_err());
+        let listed = wb.snapshot_state().unwrap().projects;
+        assert_eq!(listed[0].project_id, id);
+        assert!(!listed[0].path_missing);
+        assert!(wb.switch_project(&id).is_err());
+        let pick = wb.inspect_project_directory(&root).unwrap();
+        assert!(pick.has_keystave_dir);
+        assert!(pick.already_registered_project_id.is_none());
+        assert_eq!(
+            fs::read_to_string(&path).ok(),
+            (!no_metadata).then(|| old.to_string())
+        );
+        assert!(
+            !graph.exists(),
+            "reading a legacy entry must not create its index"
+        );
+        let opened = wb
+            .open_or_init_project_directory(Path::new(&pick.path), None, None, None)
+            .unwrap();
+        assert_eq!(opened.active_project_id, id);
+        assert_eq!(opened.projects.len(), 1);
+        let restored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(restored["project_id"], id);
+        let expected_name = if no_metadata {
+            "Original"
+        } else {
+            "Name on disk"
+        };
+        assert_eq!(restored["name"], expected_name);
+        assert_eq!(restored["description"], "Retain this");
+        assert_eq!(restored["mode"], "adr_architect");
+        if !no_metadata {
+            assert_eq!(restored["extension"], old["extension"]);
+            assert_eq!(restored["keystave"]["extra"], true);
+        }
+        assert_eq!(
+            wb.inspect_project_directory(&root)
+                .unwrap()
+                .already_registered_project_id,
+            Some(id.clone())
+        );
+        assert_eq!(wb.switch_project(&id).unwrap().active_project_id, id);
+        keystave_core::projects::reopen::check_implicit(&home, &root).unwrap();
+    }
+}
+
+#[test]
+fn legacy_directory_submit_rechecks_the_registration_before_repair() {
+    let ws = tempfile::tempdir().unwrap();
+    let home = ws.path().join("host");
+    let root = ws.path().join("notes");
+    let vault = Vault::init_bare(&root).unwrap();
+    let registered = keystave_core::register_project_in_home(&home, vault.root()).unwrap();
+    drop(vault);
+    let path = root.join(".keystave/project.json");
+    let registry = home.join("projects.json");
+    let original = fs::read(&registry).unwrap();
+    let mut wb = WorkbenchController::new_with_home(home.clone(), None, 640, 360).unwrap();
+    for invalid in [
+        "{",
+        "[]",
+        r#"{"project_id":"another-project"}"#,
+        r#"{"project_id":false}"#,
+        r#"{"project_id":null}"#,
+        r#"{"mode":false}"#,
+        r#"{"keystave":{"format":99}}"#,
+    ] {
+        fs::write(&path, r#"{"project_id":" "}"#).unwrap();
+        let pick = wb.inspect_project_directory(&root).unwrap();
+        fs::write(&path, invalid).unwrap();
+        assert!(wb.inspect_project_directory(&root).is_err(), "{invalid}");
+        assert!(
+            wb.open_or_init_project_directory(Path::new(&pick.path), None, None, None)
+                .is_err(),
+            "{invalid}"
+        );
+        assert!(wb.switch_project(&registered.project_id).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+        assert_eq!(fs::read(&registry).unwrap(), original);
+    }
+    fs::remove_file(&path).unwrap();
+    let mut rows = keystave_core::read_registered_projects_in_home(&home);
+    rows[0].mode = "adr_architect".into();
+    let snapshot = root.join(".keystave/modes/adr_architect.yml");
+    fs::write(snapshot, "schema: 99\n").unwrap();
+    keystave_core::write_registered_projects_in_home(&home, &rows).unwrap();
+    assert!(wb.inspect_project_directory(&root).is_err());
+    assert!(wb
+        .open_or_init_project_directory(&root, None, None, None)
+        .is_err());
+    assert!(!path.exists());
+    rows[0].mode = "decision_os".into();
+    let mut alias = rows[0].clone();
+    alias.path.push(std::path::MAIN_SEPARATOR);
+    alias.project_id.push_str("-duplicate");
+    rows.push(alias);
+    keystave_core::write_registered_projects_in_home(&home, &rows).unwrap();
+    assert!(wb
+        .open_or_init_project_directory(&root, None, None, None)
+        .is_err());
+    assert!(!path.exists());
+    fs::write(&registry, original).unwrap();
+    fs::rename(root.join(".keystave"), ws.path().join("offline")).unwrap();
+    assert!(wb
+        .open_or_init_project_directory(&root, None, None, None)
+        .is_err());
+    assert!(!root.join(".keystave").exists());
+}
+
+#[test]
 fn empty_workspace_and_three_state_mount_and_explorer_ops() {
     let ws = tempfile::tempdir().expect("tempdir");
     let ks_home = ws.path().join("ks-home");

@@ -5,22 +5,22 @@ use std::time::Instant;
 use anyhow::{bail, Result};
 use keystave_core::{
     is_initialized_vault_dir,
-    projects::{project_identity_matches, resolve_registered_project},
-    read_project_summary, read_registered_projects_in_home, register_project_in_home,
-    relocate_project_in_home, remove_project_from_home, sanitize_project_slug as sanitize_slug,
-    scan_source_tree, write_mcp_tray_config_in_home, ModeSchema, Vault,
+    projects::{project_identity_matches, reopen, resolve_registered_project},
+    read_project_summary, read_registered_projects_in_home, relocate_project_in_home,
+    remove_project_from_home, sanitize_project_slug as sanitize_slug, scan_source_tree,
+    write_mcp_tray_config_in_home, ModeSchema, Vault,
 };
 
 use super::helpers::{
     default_active_file, empty_scene_layout, is_forbidden_ks_config_dir,
-    render_starter_kickoff_case_md, same_path, write_project_meta_json,
+    render_starter_kickoff_case_md, write_project_meta_json,
 };
 use super::types::{ProjectDirectoryInspection, WorkbenchHudSnapshot};
 use super::WorkbenchController;
 
 impl WorkbenchController {
     /// Inspects a directory chosen in the native OS folder picker so the HUD can auto-adapt:
-    /// 1. Already registered -> switch directly.
+    /// 1. Matching registered ID -> switch directly.
     /// 2. Existing `.keystave/` -> mount directly without overwriting.
     /// 3. Existing notes (no `.keystave/`) -> configure name/mode, init without starter case.
     /// 4. Empty directory -> configure name/mode, init with mode-matched starter case.
@@ -39,11 +39,7 @@ impl WorkbenchController {
         let exists = resolved.exists();
         let is_dir = resolved.is_dir();
         let resolved_str = resolved.to_string_lossy().into_owned();
-        let entries = read_registered_projects_in_home(&self.home_dir);
-        let already_registered_project_id = entries
-            .iter()
-            .find(|e| same_path(Path::new(&e.path), &resolved))
-            .map(|e| e.project_id.clone());
+        let already_registered_project_id = reopen::switchable_id(&self.home_dir, &resolved)?;
         let has_keystave_dir = is_dir && is_initialized_vault_dir(&resolved);
         let existing_source_count = if is_dir {
             scan_source_tree(&resolved)
@@ -102,10 +98,16 @@ impl WorkbenchController {
             );
         }
 
-        if is_initialized_vault_dir(&candidate_check) {
+        let existing = is_initialized_vault_dir(&candidate_check);
+        if existing {
             if let Some(m) = mode.map(str::trim).filter(|s| !s.is_empty()) {
                 ModeSchema::require_known_with_home(&candidate_check, Some(&self.home_dir), m)?;
             }
+        }
+        if let Some(id) = reopen::open_registered(&self.home_dir, &candidate_check)? {
+            return self.switch_project(&id);
+        }
+        if existing {
             let mut next_vault = Vault::open(&candidate_check)?;
             let target_root = next_vault.root().to_path_buf();
             let meta_path = target_root.join(".keystave").join("project.json");
@@ -114,11 +116,7 @@ impl WorkbenchController {
                     .file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or("project");
-                let pid = read_registered_projects_in_home(&self.home_dir)
-                    .into_iter()
-                    .find(|e| same_path(Path::new(&e.path), &target_root))
-                    .map(|e| e.project_id)
-                    .unwrap_or_else(|| keystave_core::generate_unique_project_id(folder_name));
+                let pid = keystave_core::generate_unique_project_id(folder_name);
                 let display_name = name
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
@@ -131,8 +129,8 @@ impl WorkbenchController {
                 write_project_meta_json(&target_root, &pid, display_name, resolved_mode, desc)?;
             }
             next_vault.sync_all()?;
-            let summary = register_project_in_home(&self.home_dir, &target_root)?;
-            return self.activate_opened_vault(summary.project_id, next_vault);
+            let id = reopen::mount(&self.home_dir, &target_root)?;
+            return self.activate_opened_vault(id, next_vault);
         }
 
         // Uninitialized folder: validate mode BEFORE creating any directory or `.keystave/` files.
@@ -167,11 +165,7 @@ impl WorkbenchController {
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("project");
-        let project_id = read_registered_projects_in_home(&self.home_dir)
-            .into_iter()
-            .find(|e| same_path(Path::new(&e.path), &target_root))
-            .map(|e| e.project_id)
-            .unwrap_or_else(|| keystave_core::generate_unique_project_id(folder_name));
+        let project_id = keystave_core::generate_unique_project_id(folder_name);
         let display_name = name
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -192,8 +186,8 @@ impl WorkbenchController {
         }
         next_vault.sync_all()?;
 
-        let summary = register_project_in_home(&self.home_dir, &target_root)?;
-        self.activate_opened_vault(summary.project_id, next_vault)
+        let id = reopen::mount(&self.home_dir, &target_root)?;
+        self.activate_opened_vault(id, next_vault)
     }
 
     pub(super) fn activate_opened_vault(

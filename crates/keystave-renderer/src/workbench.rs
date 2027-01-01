@@ -5,8 +5,8 @@ use std::time::Instant;
 use anyhow::{bail, Result};
 use keystave_core::{
     effective_ks_home_for_vault, list_projects_in_home, projects::resolve_registered_project,
-    read_mcp_tray_config_in_home, register_project_in_home, write_mcp_tray_config_in_home,
-    CanvasThemeCatalog, SceneLayout, Vault, DEFAULT_CANVAS_THEME_ID,
+    read_mcp_tray_config_in_home, write_mcp_tray_config_in_home, CanvasThemeCatalog, SceneLayout,
+    Vault, DEFAULT_CANVAS_THEME_ID,
 };
 use serde_json::{json, Value};
 
@@ -86,7 +86,7 @@ impl WorkbenchController {
     ) -> Result<Self> {
         let _ = Vault::migrate_legacy_secrets_in_ks_dir(&home_dir);
         let active_project_id = if let Some(ref vault) = initial_vault {
-            register_project_in_home(&home_dir, vault.root())?.project_id
+            keystave_core::projects::reopen::mount(&home_dir, vault.root())?
         } else {
             String::new()
         };

@@ -138,7 +138,7 @@ impl Vault {
             || Self::mode_uses_newer_schema(root, Self::project_mode(&meta, config))
     }
 
-    fn mode_uses_newer_schema(root: &Path, id: &str) -> bool {
+    pub(crate) fn mode_uses_newer_schema(root: &Path, id: &str) -> bool {
         // Flattened snapshots start with a plain integer schema header. Re-read it on
         // every sync without resolving all kinds. Other YAML and library modes use
         // the normal loader, including files with comments or reordered keys.

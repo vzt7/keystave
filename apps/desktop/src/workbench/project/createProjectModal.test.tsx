@@ -598,6 +598,37 @@ test("single shared hover pill glides continuously across the divider between pr
   expect(sharedPill.style.opacity).toBe("0");
 });
 
+test("selecting a registered pre-ID directory submits the inspected path without initializing a new project", async () => {
+  const path = "/Users/alice/Legacy";
+  const snapshot = {
+    projects: [{ project_id: "old-id", root_path: path, name: "Notes", path_missing: false }],
+  } as RuntimeSnapshot;
+  wb.SNAP = snapshot;
+  hudStore.setState({ snapshot });
+  const calls: unknown[] = [];
+  const invoke = async (cmd: string, args: { command: string; payload: unknown }) => {
+    if (cmd === "pick_project_directory") return path;
+    if (args.command === "inspect_project_directory") {
+      return {
+        snapshot_omitted: true,
+        result: { path, has_keystave_dir: true, already_registered_project_id: null, suggested_name: "Notes" },
+      };
+    }
+    if (["switch_project", "open_or_init_project_directory"].includes(args.command)) {
+      calls.push([args.command, args.payload]);
+    }
+    return { snapshot_omitted: true, error: null };
+  };
+  Object.assign(window, { __TAURI_INTERNALS__: { invoke }, __TAURI__: { core: { invoke } } });
+  act(() => openCreateProjectModal());
+  await act(async () => { fireEvent.click(document.getElementById("new-proj-repick-btn")!); });
+  expect(document.getElementById("new-proj-init-fields")?.hidden).toBe(true);
+  expect(calls).toEqual([]);
+  await act(async () => { fireEvent.submit(document.getElementById("create-project-form")!); });
+  expect(calls).toEqual([["open_or_init_project_directory", { path }]]);
+  expect(isModalOpen()).toBe(false);
+});
+
 test("folder checks retire the previous target immediately, preserve manual fields and ignore stale results", async () => {
   let picked: string | null = "/A";
   const pending = new Map<string, (result: unknown) => void>();

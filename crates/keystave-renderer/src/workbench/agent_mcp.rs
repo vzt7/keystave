@@ -3,9 +3,9 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{
-    dispatch_tool_call_with_channel, handle_rpc_message_in_session, is_initialized_vault_dir,
-    read_registered_projects_in_home, resolve_vault_project_id_from_root,
-    write_mcp_tray_config_in_home, McpCallOptions, McpPermission, McpRpcOutcome, Vault,
+    dispatch_tool_call_with_channel, mcp::handle_workspace_rpc_message,
+    projects::project_identity_matches, read_registered_projects_in_home,
+    resolve_vault_project_id_from_root, McpCallOptions, McpPermission, McpRpcOutcome, Vault,
 };
 use serde_json::{json, Value};
 
@@ -215,8 +215,53 @@ impl WorkbenchController {
         precomputed_semantic: Option<&keystave_core::PrecomputedSemanticRecall>,
         pin_writes_to_vault: bool,
     ) -> Result<BuiltinMcpDispatchResult> {
+        let rpc_response = self.run_workspace_rpc(
+            rpc_payload,
+            agent_name,
+            precomputed_semantic,
+            pin_writes_to_vault,
+        )?;
+        Ok(BuiltinMcpDispatchResult {
+            rpc_response,
+            snapshot: self.snapshot_state()?,
+        })
+    }
+
+    /// HTTP needs only the RPC reply. A desktop safety scan may concern a
+    /// different, offline project and cannot invalidate an accepted write.
+    pub fn dispatch_http_mcp_rpc(
+        &mut self,
+        rpc_payload: Value,
+        precomputed_semantic: Option<&keystave_core::PrecomputedSemanticRecall>,
+    ) -> Result<Value> {
+        let reply = self.run_workspace_rpc(
+            rpc_payload,
+            Some("mcp:http-client".into()),
+            precomputed_semantic,
+            false,
+        )?;
+        // A moved directory can leave an open SQLite connection. Only a
+        // connected project's own generation can dirty its scene and index.
+        if !self
+            .active_project_root()
+            .is_some_and(|root| project_identity_matches(root, &self.active_project_id))
+        {
+            return Ok(reply);
+        }
+        if let Err(err) = self.refresh_project_projection() {
+            eprintln!("[keystave] refreshing the desktop after MCP failed: {err:#}");
+        }
+        Ok(reply)
+    }
+
+    fn run_workspace_rpc(
+        &mut self,
+        rpc_payload: Value,
+        agent_name: Option<String>,
+        precomputed_semantic: Option<&keystave_core::PrecomputedSemanticRecall>,
+        pin_writes_to_vault: bool,
+    ) -> Result<Value> {
         let channel = agent_name
-            .clone()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "mcp:desktop-headless".to_string());
@@ -236,25 +281,6 @@ impl WorkbenchController {
             method.clone()
         };
 
-        let _ = write_mcp_tray_config_in_home(
-            &self.home_dir,
-            &self.mcp_project_scope,
-            Some(&self.active_project_id),
-            &self.tray_icon_status_mode,
-            self.tray_menu_show_status,
-        );
-
-        // If no project was active yet, check if one was registered externally (e.g. via `ks init`).
-        if self.vault.is_none() {
-            let entries = read_registered_projects_in_home(&self.home_dir);
-            if let Some(first_valid) = entries
-                .into_iter()
-                .find(|e| is_initialized_vault_dir(Path::new(&e.path)))
-            {
-                let _ = self.switch_project(&first_valid.project_id);
-            }
-        }
-
         let opts = McpCallOptions {
             channel: &channel,
             permission: McpPermission::parse(&self.mcp_permission)
@@ -262,72 +288,196 @@ impl WorkbenchController {
             pin_writes_to_vault,
             precomputed_semantic,
         };
-        let outcome = handle_rpc_message_in_session(self.vault.as_mut(), &rpc_payload, &opts, None);
-        let resp = match outcome {
-            McpRpcOutcome::NoResponse => {
-                let snapshot = self.snapshot_state()?;
-                return Ok(BuiltinMcpDispatchResult {
-                    rpc_response: Value::Null,
-                    snapshot,
-                });
-            }
-            McpRpcOutcome::Response(resp) => resp,
+        let previous_root = self.active_project_root().map(Path::to_owned);
+        let outcome =
+            handle_workspace_rpc_message(self.vault.as_mut(), &self.home_dir, &rpc_payload, &opts);
+        let McpRpcOutcome::Response(resp) = outcome else {
+            return Ok(Value::Null);
         };
 
-        if let Some(ref mut vault) = self.vault {
-            let current_root = vault.root().to_path_buf();
+        if let Some(vault) = self
+            .vault
+            .as_mut()
+            .filter(|vault| Some(vault.root()) != previous_root.as_deref())
+        {
+            let current_root = vault.root();
             let entries = read_registered_projects_in_home(&self.home_dir);
             let vault_pid = entries
                 .iter()
-                .find(|e| same_path(Path::new(&e.path), &current_root))
+                .find(|e| same_path(Path::new(&e.path), current_root))
                 .map(|e| e.project_id.clone())
-                .unwrap_or_else(|| resolve_vault_project_id_from_root(&current_root));
-
-            let is_write_mcp_tool =
-                method == "tools/call" && keystave_core::mcp_confirm::is_write_tool(&tool_label);
-            let write_succeeded = is_write_mcp_tool
-                && resp.error.is_none()
-                && resp
-                    .result
-                    .as_ref()
-                    .and_then(|r| r.get("isError"))
-                    .and_then(Value::as_bool)
-                    != Some(true)
-                && resp
-                    .result
-                    .as_ref()
-                    .and_then(|r| r.get("resultType"))
-                    .and_then(Value::as_str)
-                    != Some("input_required");
-
-            if vault_pid != self.active_project_id {
-                let next_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
-                let next_default_file = default_active_file(vault);
-                self.active_project_id = vault_pid;
-                self.active_branch_id = "main".to_string();
-                self.active_file_path = next_default_file;
-                self.current_scene = next_scene;
-                self.view.set_scrubber_timestamp(None);
-                self.view.set_highlighted_entity(None);
-                self.reload_canvas_themes();
-                self.bump_all_revisions();
-            } else if write_succeeded {
-                self.current_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
-                self.revisions.scene += 1;
-                self.revisions.files += 1;
-                self.revisions.mutations += 1;
-            }
+                .unwrap_or_else(|| resolve_vault_project_id_from_root(current_root));
+            let next_scene = vault.compute_layout(self.show_what_if_overlay, true)?;
+            self.active_project_id = vault_pid;
+            self.active_branch_id = "main".to_string();
+            self.active_file_path = default_active_file(vault);
+            self.current_scene = next_scene;
+            self.view.set_scrubber_timestamp(None);
+            self.view.set_highlighted_entity(None);
+            self.reload_canvas_themes();
+            self.bump_all_revisions();
         }
 
         self.mcp_call_count += 1;
         self.last_mcp_tool = Some(tool_label);
         self.last_mcp_agent = Some(channel);
         self.revisions.tray += 1;
-        let snapshot = self.snapshot_state()?;
+        Ok(serde_json::to_value(resp)?)
+    }
+}
 
-        Ok(BuiltinMcpDispatchResult {
-            rpc_response: serde_json::to_value(resp)?,
-            snapshot,
-        })
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keystave_core::{
+        read_mcp_tray_config_in_home, register_project_in_home, remove_project_from_home,
+        write_mcp_tray_config_in_home,
+    };
+
+    fn query(wb: &mut WorkbenchController, name: &str, args: Value) -> Value {
+        let rpc = json!({"jsonrpc":"2.0", "id":1, "method":"tools/call",
+            "params":{"name":name, "arguments":args}});
+        wb.dispatch_builtin_mcp_rpc(rpc, None).unwrap().rpc_response["result"].clone()
+    }
+
+    #[test]
+    #[cfg(unix)] // Move a directory while its SQLite connection is still open.
+    fn pinned_http_write_survives_an_overdue_scan_of_an_offline_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("profile");
+        let a = temp.path().join("A");
+        let b = temp.path().join("B");
+        let mut wb = WorkbenchController::new_with_home(
+            home.clone(),
+            Some(Vault::init(&a).unwrap()),
+            640,
+            360,
+        )
+        .unwrap();
+        wb.set_mcp_permission("allow_writes").unwrap();
+        let aid = wb.active_project_id.clone();
+        Vault::init(&b).unwrap();
+        let bid = register_project_in_home(&home, &b).unwrap().project_id;
+        write_mcp_tray_config_in_home(&home, &bid, Some(&aid), "none", false).unwrap();
+        let initial = wb.revisions();
+        let active_root = wb.active_project_root().unwrap().to_owned();
+        fs::rename(&a, temp.path().join("offline")).unwrap();
+        wb.last_safety_sync = std::time::Instant::now() - super::super::SAFETY_SYNC_INTERVAL;
+        let rpc = json!({"jsonrpc":"2.0", "id":7, "method":"tools/call", "params":{
+            "name":"keystave_upsert", "arguments":{"case_id":"getting-started",
+            "nodes":[{"id":"pin-only","kind":"note","content":"pinned write"}]}}});
+        let reply = wb.dispatch_http_mcp_rpc(rpc, None).unwrap();
+        assert_eq!(reply["id"], 7);
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let history = Vault::open(&b)
+            .unwrap()
+            .overview()
+            .unwrap()
+            .recent_mutations;
+        assert_eq!(history.len(), 1);
+        assert_eq!(
+            reply["result"]["structuredContent"]["mutation_id"],
+            history[0].mutation_id
+        );
+        assert!(!a.exists());
+        assert_eq!(wb.active_project_id, aid);
+        assert_eq!(wb.active_project_root(), Some(active_root.as_path()));
+        assert_eq!(read_mcp_tray_config_in_home(&home).1, Some(aid));
+        assert_eq!(wb.revisions().scene, initial.scene);
+        assert_eq!(wb.revisions().files, initial.files);
+        assert_eq!(wb.revisions().mutations, initial.mutations);
+        assert_eq!(wb.revisions().tray, initial.tray + 1);
+    }
+
+    #[test]
+    fn desktop_mcp_bootstrap_requires_a_pin_explicit_target_or_active_registration() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("profile");
+        let b = temp.path().join("B");
+        Vault::init(&b).unwrap();
+        let bid = register_project_in_home(&home, &b).unwrap().project_id;
+        Vault::write_mcp_permission_to_ks_dir(&home, "allow_writes").unwrap();
+        write_mcp_tray_config_in_home(&home, "all", Some("offline"), "none", false).unwrap();
+        let mut wb = WorkbenchController::new_with_home(home.clone(), None, 640, 360).unwrap();
+        let write = json!({"case_id":"getting-started",
+            "nodes":[{"id":"pin-only","kind":"note","content":"pinned write"}]});
+        let case = b.join(".keystave/cases/getting-started.md");
+        let before = fs::read(&case).unwrap();
+        let denied = query(&mut wb, "keystave_upsert", write.clone());
+        assert_eq!(denied["isError"], true, "{denied}");
+        assert_eq!(fs::read(&case).unwrap(), before);
+        assert!(wb.vault.is_none());
+        let rpc = json!({"jsonrpc":"2.0", "id":2, "method":"tools/call",
+            "params":{"name":"keystave_recall",
+                "arguments":{"project_id":bid,"switch_project":false,"query":"sample"}}});
+        let reply = wb.dispatch_http_mcp_rpc(rpc, None).unwrap();
+        assert_eq!(
+            reply["result"]["structuredContent"]["project_id"], bid,
+            "{reply}"
+        );
+        assert!(wb.vault.is_none());
+        assert_eq!(
+            read_mcp_tray_config_in_home(&home).1.as_deref(),
+            Some("offline")
+        );
+        assert_eq!(
+            query(&mut wb, "keystave_upsert", write.clone())["isError"],
+            true
+        );
+        write_mcp_tray_config_in_home(&home, &bid, Some("offline"), "none", false).unwrap();
+        let config = home.join("tray-config.json");
+        let selection = fs::read(&config).unwrap();
+        let applied = query(&mut wb, "keystave_upsert", write);
+        assert_eq!(applied["isError"], false, "{applied}");
+        assert!(fs::read_to_string(case).unwrap().contains("pinned write"));
+        fs::write(b.join("new.md"), "new note").unwrap();
+        let list = query(&mut wb, "keystave_list_sources", json!({}));
+        assert!(
+            list["structuredContent"].to_string().contains("new.md"),
+            "{list}"
+        );
+        assert_eq!(fs::read(config).unwrap(), selection);
+        assert!(wb.vault.is_none() && wb.active_project_id.is_empty());
+    }
+
+    #[test]
+    fn desktop_mcp_cannot_republish_a_stale_selection_or_take_over_an_open_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("profile");
+        let a = temp.path().join("A");
+        let b = temp.path().join("B");
+        let mut wb = WorkbenchController::new_with_home(
+            home.clone(),
+            Some(Vault::init(&a).unwrap()),
+            640,
+            360,
+        )
+        .unwrap();
+        wb.set_mcp_permission("allow_writes").unwrap();
+        let aid = wb.active_project_id.clone();
+        let case = a.join(".keystave/cases/getting-started.md");
+        let before = fs::read(&case).unwrap();
+        let write = json!({"case_id":"getting-started",
+            "nodes":[{"id":"pin-only","kind":"note","content":"pinned write"}]});
+        assert!(remove_project_from_home(&home, &aid).unwrap());
+        let refused = query(&mut wb, "keystave_upsert", write.clone());
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert!(read_mcp_tray_config_in_home(&home).1.is_none());
+        register_project_in_home(&home, &a).unwrap();
+        Vault::init(&b).unwrap();
+        let bid = register_project_in_home(&home, &b).unwrap().project_id;
+        write_mcp_tray_config_in_home(&home, &bid, Some(&aid), "none", false).unwrap();
+        let old_branch = wb.active_branch_id.clone();
+        let applied = query(&mut wb, "keystave_upsert", write);
+        assert_eq!(applied["isError"], false, "{applied}");
+        assert_eq!(fs::read(case).unwrap(), before);
+        assert!(
+            fs::read_to_string(b.join(".keystave/cases/getting-started.md"))
+                .unwrap()
+                .contains("pinned write")
+        );
+        assert_eq!(wb.active_project_id, aid);
+        assert_eq!(wb.active_branch_id, old_branch);
+        assert_eq!(read_mcp_tray_config_in_home(&home).0, bid);
     }
 }

@@ -282,11 +282,24 @@ pub fn try_record_default_workspace_vault_path(vault_root: &Path) -> Result<()> 
 /// Prefer an explicit path or the nearest enclosing project. Outside a project,
 /// only a matching, available active registration is an implicit write target.
 pub fn try_resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -> Option<PathBuf> {
+    match workspace_target(explicit_vault)? {
+        WorkspaceTarget::Local(root) | WorkspaceTarget::Registered { root, .. } => Some(root),
+    }
+}
+
+/// Local paths can establish a selection. A workspace selection must never be
+/// re-registered merely because an older process still has its directory open.
+pub(crate) enum WorkspaceTarget {
+    Local(PathBuf),
+    Registered { home: PathBuf, root: PathBuf },
+}
+
+pub(crate) fn workspace_target(explicit_vault: Option<&Path>) -> Option<WorkspaceTarget> {
     if let Some(path) = explicit_vault
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("KEYSTAVE_VAULT").map(PathBuf::from))
     {
-        return (!path.as_os_str().is_empty()).then_some(path);
+        return (!path.as_os_str().is_empty()).then_some(WorkspaceTarget::Local(path));
     }
     let cwd = std::env::current_dir().ok()?;
     let home = resolve_keystave_home_dir();
@@ -305,7 +318,8 @@ pub fn try_resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -
             for marker in ["project.json", "graph.sqlite", "cases"] {
                 let path = dir.join(marker);
                 if entry_present(&path).ok()? {
-                    return is_initialized_vault_dir(root).then(|| root.to_path_buf());
+                    return is_initialized_vault_dir(root)
+                        .then(|| WorkspaceTarget::Local(root.to_path_buf()));
                 }
             }
         }
@@ -313,7 +327,9 @@ pub fn try_resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -
             return None;
         }
     }
-    resolve_registered_active_project(&home?)
+    let home = home?;
+    let root = resolve_registered_active_project(&home)?;
+    Some(WorkspaceTarget::Registered { home, root })
 }
 
 fn entry_present(path: &Path) -> std::io::Result<bool> {
@@ -350,6 +366,10 @@ pub fn project_identity_matches(root: &Path, id: &str) -> bool {
 pub(crate) fn verified_target(home: &Path, id: &str, standalone: Option<&Path>) -> Option<PathBuf> {
     let entries = registry::read_strict(home).ok()?;
     let root = if entries.is_empty() {
+        // An empty registry is a real workspace with no projects left.
+        if entry_present(&home.join("projects.json")).ok()? {
+            return None;
+        }
         standalone?.to_path_buf()
     } else {
         PathBuf::from(entries.into_iter().find(|e| e.project_id == id)?.path)
@@ -424,7 +444,21 @@ pub fn list_projects_in_home(
     ks_home: &Path,
     current_vault_root: Option<&Path>,
 ) -> Vec<ProjectSummary> {
-    project_list(ks_home, current_vault_root, None)
+    project_list(ks_home, current_vault_root, None, Listing::Display)
+}
+
+enum Listing {
+    Display,
+    Verified,
+}
+
+/// The picker can show a directory that needs repair. MCP discovery,
+/// cross-project recall and semantic prefetch must skip those directories.
+pub(crate) fn verified_projects_in_home(
+    ks_home: &Path,
+    standalone: Option<&Path>,
+) -> Vec<ProjectSummary> {
+    project_list(ks_home, standalone, None, Listing::Verified)
 }
 
 impl Vault {
@@ -435,7 +469,12 @@ impl Vault {
         ks_home: &Path,
     ) -> crate::error::Result<(OverviewResponse, Vec<ProjectSummary>)> {
         let overview = self.overview()?;
-        let projects = project_list(ks_home, Some(self.root()), Some(&overview));
+        let projects = project_list(
+            ks_home,
+            Some(self.root()),
+            Some(&overview),
+            Listing::Display,
+        );
         Ok((overview, projects))
     }
 }
@@ -444,12 +483,19 @@ fn project_list(
     ks_home: &Path,
     current_vault_root: Option<&Path>,
     overview: Option<&OverviewResponse>,
+    listing: Listing,
 ) -> Vec<ProjectSummary> {
     // IDs can collide across copies and survive relocation. Only reuse counts for
     // the same directory. Read metadata and membership afresh for every row.
     let current = current_vault_root.map(canonical_path_string);
     let active = current.as_deref().zip(overview);
-    let entries = read_registered_projects_in_home(ks_home);
+    let entries = match listing {
+        Listing::Display => read_registered_projects_in_home(ks_home),
+        Listing::Verified => match registry::read_strict(ks_home) {
+            Ok(entries) => entries,
+            Err(_) => return Vec::new(),
+        },
+    };
     let mut list: Vec<ProjectSummary> = entries
         .into_iter()
         .map(|entry| {
@@ -484,7 +530,8 @@ fn project_list(
                     node_count: 0,
                     edge_count: 0,
                     root_path: entry.path,
-                    path_missing: !is_initialized_vault_dir(&p),
+                    path_missing: matches!(listing, Listing::Verified)
+                        || !is_initialized_vault_dir(&p),
                 }
             }
         })
@@ -596,7 +643,7 @@ mod workspace_resolution_tests {
             if registered {
                 register_project_in_home(&home, &a).unwrap();
             }
-            let rows = project_list(&home, Some(&a.join(".")), Some(&observed));
+            let rows = project_list(&home, Some(&a.join(".")), Some(&observed), Listing::Display);
             assert_eq!(rows.len(), 2);
             assert!(rows.contains(&other));
             let row = rows

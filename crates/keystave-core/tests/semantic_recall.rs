@@ -708,11 +708,40 @@ fn mcp_prefetch_shares_query_embeddings_but_keeps_project_results_separate() {
     keystave_core::write_mcp_tray_config_in_home(&home, &projects[1], None, "none", false).unwrap();
     let stale = json!({"method":"tools/call","params":{"name":"keystave_recall",
         "arguments":{"project_id":projects[0], "switch_project":false, "query":"stale query"}}});
-    for request in [rpc, stale] {
-        let (seeds, background) = prefetch_mcp_recall_seeds(&home, None, &request);
+    for request in [&rpc, &stale] {
+        let (seeds, background) = prefetch_mcp_recall_seeds(&home, None, request);
         assert!(seeds.is_none() && background.is_empty());
     }
     assert_eq!(server.embed_requests.load(Ordering::Relaxed), 2);
+
+    let mounted = tmp.path().join("alpha");
+    let selected = tmp.path().join("beta");
+    let implicit = json!({"method":"tools/call","params":{"name":"keystave_recall",
+        "arguments":{"query":"pricing"}}});
+    keystave_core::write_mcp_tray_config_in_home(&home, "all", None, "none", false).unwrap();
+    for current in [None, Some(mounted.as_path())] {
+        let (seeds, background) = prefetch_mcp_recall_seeds(&home, current, &implicit);
+        assert!(seeds.is_none() && background.is_empty());
+    }
+    keystave_core::remove_project_from_home(&home, &projects[0]).unwrap();
+    let (seeds, background) = prefetch_mcp_recall_seeds(&home, Some(&mounted), &stale);
+    assert!(seeds.is_none() && background.is_empty());
+    assert_eq!(server.embed_requests.load(Ordering::Relaxed), 2);
+
+    keystave_core::update_active_project_id_in_home(&home, &projects[1]).unwrap();
+    for request in [&rpc, &implicit] {
+        let (seeds, _) = prefetch_mcp_recall_seeds(&home, Some(&mounted), request);
+        let seeds = seeds.unwrap();
+        assert!(seeds.seeds_for_root(&mounted).is_none());
+        assert!(seeds.seeds_for_root(&selected).is_some());
+    }
+    fs::write(
+        selected.join(".keystave/project.json"),
+        r#"{"project_id":"different"}"#,
+    )
+    .unwrap();
+    let (seeds, background) = prefetch_mcp_recall_seeds(&home, Some(&mounted), &rpc);
+    assert!(seeds.is_none() && background.is_empty());
 }
 
 #[test]

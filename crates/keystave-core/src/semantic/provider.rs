@@ -86,40 +86,19 @@ pub fn prefetch_mcp_recall_seeds(
         return (None, Vec::new());
     }
 
-    let (mcp_project_scope, _, _, _) = projects::read_mcp_tray_config_in_home(ks_home);
+    let (mcp_project_scope, active, ..) = projects::read_mcp_tray_config_in_home(ks_home);
     let arg_project_id = args
         .get("project_id")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from);
-    let arg_project_ids: Vec<String> = args
-        .get("project_ids")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .collect()
-        })
-        .unwrap_or_default();
-    let arg_cross_project = args
-        .get("cross_project")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-
-    let is_cross = mcp_project_scope == "all"
-        && (arg_cross_project
-            || !arg_project_ids.is_empty()
-            || matches!(arg_project_id.as_deref(), Some("all" | "*")));
-
     let mut target_roots: Vec<PathBuf> = Vec::new();
-    if is_cross {
-        let all_projects = projects::list_projects_in_home(ks_home, active_project_root);
-        let filter_all =
-            arg_project_ids.is_empty() || arg_project_ids.iter().any(|p| p == "all" || p == "*");
+    if let Some(arg_project_ids) =
+        crate::mcp::cross_project_ids(&args).filter(|_| mcp_project_scope == "all")
+    {
+        let all_projects = projects::verified_projects_in_home(ks_home, None);
+        let filter_all = arg_project_ids.is_empty();
         for proj in all_projects {
             if proj.path_missing {
                 continue;
@@ -138,24 +117,16 @@ pub fn prefetch_mcp_recall_seeds(
             return (None, Vec::new());
         };
         target_roots.push(root);
-    } else if let Some(ref req_pid) = arg_project_id {
-        let clean = projects::sanitize_project_slug(req_pid, "");
-        if let Some(root) =
-            projects::resolve_project_root_in_home(ks_home, &clean, active_project_root)
+    } else {
+        // The mounted desktop vault can be stale or removed. Only prefetch
+        // for the same verified workspace target that MCP will read.
+        let target = arg_project_id
+            .map(|id| projects::sanitize_project_slug(&id, ""))
+            .or(active);
+        if let Some(root) = target.and_then(|id| projects::resolve_registered_project(ks_home, &id))
         {
             target_roots.push(root);
         }
-    } else if let Some(root) = active_project_root {
-        // Mirror `agent_mcp.rs`: desktop's active mounted vault takes precedence over `tray-config.json`.
-        target_roots.push(root.to_path_buf());
-    } else if let Some(first_valid) = projects::read_registered_projects_in_home(ks_home)
-        .into_iter()
-        .map(|e| PathBuf::from(e.path))
-        .find(|p| projects::is_initialized_vault_dir(p))
-    {
-        // Mirror `agent_mcp.rs`: when no vault is open yet, desktop mounts the first valid
-        // registered project (overwriting tray-config `active_project_id`), not `persisted_active_pid`.
-        target_roots.push(first_valid);
     }
 
     if target_roots.is_empty() {

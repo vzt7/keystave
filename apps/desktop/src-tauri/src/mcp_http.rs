@@ -715,6 +715,73 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // The desktop still holds an open connection to the moved directory.
+    fn http_keeps_a_pinned_write_receipt_when_the_open_project_goes_offline() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("profile");
+        let a = tmp.path().join("A");
+        let b = tmp.path().join("B");
+        let bridge =
+            Arc::new(TauriHostBridge::open_workspace(home.clone(), Some(&a), 640, 360).unwrap());
+        let server = McpHttpServer::new(bridge.clone(), "test-token".into(), 4319);
+        let state = bridge
+            .dispatch_ipc_command("set_mcp_permission", json!({"level":"allow_writes"}))
+            .unwrap();
+        let aid = state["active_project_id"].as_str().unwrap();
+        Vault::init(&b).unwrap();
+        let bid = keystave_core::register_project_in_home(&home, &b)
+            .unwrap()
+            .project_id;
+        keystave_core::write_mcp_tray_config_in_home(&home, &bid, Some(aid), "none", false)
+            .unwrap();
+
+        // Leave an unseen revision. Refreshing A before dispatch would now require
+        // its missing writer lock, even before the next periodic safety scan.
+        Vault::open(&a)
+            .unwrap()
+            .create_source_document("sources/new.md", "A")
+            .unwrap();
+        std::fs::rename(&a, tmp.path().join("offline")).unwrap();
+        let rpc = json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{
+            "name":"keystave_upsert","arguments":{"case_id":"getting-started",
+                "nodes":[{"id":"only-in-b","kind":"note","content":"B"}]}}});
+        let response = server.respond(&request(
+            &[
+                ("Host", "127.0.0.1:4319"),
+                ("Authorization", "Bearer test-token"),
+            ],
+            &rpc.to_string(),
+        ));
+        let reply: Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(reply["id"], 9, "{reply}");
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let history = Vault::open(&b)
+            .unwrap()
+            .overview()
+            .unwrap()
+            .recent_mutations;
+        assert_eq!(history.len(), 1);
+        assert_eq!(
+            reply["result"]["structuredContent"]["mutation_id"],
+            history[0].mutation_id
+        );
+        assert!(!a.exists());
+        bridge
+            .with_controller(|wb| {
+                assert_eq!(wb.active_project_id, aid);
+                assert_eq!(wb.active_file_path, state["active_file_path"]);
+                assert_eq!(wb.revisions().files, state["revisions"]["files"]);
+                assert!(!wb
+                    .current_scene
+                    .nodes
+                    .iter()
+                    .any(|n| n.node_id.ends_with("only-in-b")));
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn http_confirmation_cannot_follow_a_desktop_project_switch() {
         let tmp = tempfile::tempdir().unwrap();
         let a = tmp.path().join("a");
@@ -903,6 +970,7 @@ mod tests {
             .to_string();
 
         // Turn 4: Resume with `action: "accept"` and exact `requestState`
+        let before = bridge.with_controller(|wb| Ok(wb.revisions())).unwrap();
         let (s4, r4) = post_mcp_http(
             port,
             &token,
@@ -928,6 +996,19 @@ mod tests {
         assert_eq!(r4["result"]["resultType"], "complete", "{r4}");
         assert_eq!(r4["result"]["isError"], false, "{r4}");
         assert_eq!(rpc_calls.load(Ordering::SeqCst), 5);
+        bridge
+            .with_controller(|wb| {
+                assert!(wb.revisions().scene > before.scene);
+                assert!(wb.revisions().files > before.files);
+                assert!(wb.revisions().mutations > before.mutations);
+                assert!(wb
+                    .current_scene
+                    .nodes
+                    .iter()
+                    .any(|n| n.node_id.trim_start_matches('#') == "f-109"));
+                Ok(())
+            })
+            .unwrap();
         let disk = std::fs::read_to_string(
             tmp.path()
                 .join(".keystave/cases/adr-201-wal-checkpoint-storm.md"),

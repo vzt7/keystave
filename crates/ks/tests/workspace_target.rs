@@ -259,6 +259,53 @@ fn stdio_uses_nearest_project_and_never_falls_through_an_offline_active_project(
 }
 
 #[test]
+fn stdio_never_recreates_a_registered_path_or_repairs_an_implicit_selection() {
+    let temp = TempDir::new().unwrap();
+    let base = temp.path();
+    let root = note(base, "A");
+    let registry = base.join("profile/projects.json");
+    let before = fs::read(&registry).unwrap();
+    let moved = base.join("offline");
+    fs::rename(&root, &moved).unwrap();
+    let explicit = || {
+        cli(base)
+            .args(["mcp", "--vault"])
+            .arg(&root)
+            .output()
+            .unwrap()
+    };
+    assert!(!explicit().status.success());
+    assert!(!root.exists());
+    fs::rename(&moved, &root).unwrap();
+
+    let metadata = root.join(".keystave/project.json");
+    fs::remove_file(&metadata).unwrap();
+    for env in [false, true] {
+        let mut command = cli(base);
+        if env {
+            command.env("KEYSTAVE_VAULT", &root);
+        } else {
+            command.current_dir(&root);
+        }
+        assert!(!command.arg("mcp").output().unwrap().status.success());
+        assert!(!metadata.exists());
+    }
+    fs::write(&metadata, r#"{"project_id":"different"}"#).unwrap();
+    assert!(!explicit().status.success());
+    assert_eq!(fs::read(&registry).unwrap(), before);
+
+    // Explicitly reopening an old project keeps the name stored in the registry.
+    fs::remove_file(&metadata).unwrap();
+    let mut rows: serde_json::Value = serde_json::from_slice(&before).unwrap();
+    rows[0]["name"] = "Archived notes".into();
+    fs::write(&registry, rows.to_string()).unwrap();
+    assert!(explicit().status.success());
+    let repaired: serde_json::Value = serde_json::from_slice(&fs::read(metadata).unwrap()).unwrap();
+    assert_eq!(repaired["project_id"], rows[0]["project_id"]);
+    assert_eq!(repaired["name"], rows[0]["name"]);
+}
+
+#[test]
 fn a_running_mcp_must_not_undo_another_project_when_its_target_disappears() {
     use keystave_core::{mcp, resolve_vault_project_id_from_root, write_mcp_tray_config_in_home};
     use serde_json::json;

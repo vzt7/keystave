@@ -151,19 +151,7 @@ fn main() -> Result<()> {
             let undone = v.undo()?;
             println!("{}", serde_json::to_string_pretty(&undone)?);
         }
-        Commands::Mcp { vault } => {
-            if let Some(explicit) = vault.as_deref() {
-                if !keystave_core::is_initialized_vault_dir(explicit) {
-                    let v = Vault::init(explicit)?;
-                    keystave_core::try_record_default_workspace_vault_path(v.root())?;
-                } else {
-                    keystave_core::try_record_default_workspace_vault_path(explicit)?;
-                }
-                mcp::run_mcp_stdio(explicit)?;
-            } else {
-                mcp::run_mcp_stdio_optional(None)?;
-            }
-        }
+        Commands::Mcp { vault } => mcp::run_mcp_stdio_optional(vault.as_deref())?,
         Commands::Model { action } => manage_model(action)?,
         Commands::Lint { json, vault } => {
             let vault_path = require_vault_path(vault.as_deref())?;

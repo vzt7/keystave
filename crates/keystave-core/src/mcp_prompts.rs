@@ -6,13 +6,15 @@
 //! dynamically injects the active project's mode vocabulary when a vault is open.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde_json::{json, Value};
 
 use crate::mode::NodeClass;
 use crate::projects::{
     effective_ks_home_for_vault, is_initialized_vault_dir, read_mcp_tray_config_in_home,
-    resolve_project_root_in_home, resolve_vault_project_id_from_root,
+    resolve_project_root_in_home, resolve_registered_project, resolve_vault_project_id_from_root,
+    sanitize_project_slug,
 };
 use crate::Vault;
 
@@ -165,6 +167,7 @@ fn format_mode_kinds_summary(vault: &mut Vault) -> Option<(String, String)> {
 
 fn collect_vault_context(
     vault: Option<&mut Vault>,
+    workspace: Option<&Path>,
     requested_project_id: Option<&str>,
 ) -> VaultPromptContext {
     let Some(vault) = vault else {
@@ -174,28 +177,40 @@ fn collect_vault_context(
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "all" && *s != "*");
 
-    if let Some(pid) = req_pid {
-        let ks_home = effective_ks_home_for_vault(vault.root());
-        let (scope, _, _, _) = read_mcp_tray_config_in_home(&ks_home);
-        let lookup_pid = if scope != "all" { scope.as_str() } else { pid };
-        if let Some(target_root) =
-            resolve_project_root_in_home(&ks_home, lookup_pid, Some(vault.root()))
-                .filter(|p| is_initialized_vault_dir(p))
-        {
-            let canon_target =
-                std::fs::canonicalize(&target_root).unwrap_or_else(|_| target_root.clone());
-            let canon_current =
-                std::fs::canonicalize(vault.root()).unwrap_or_else(|_| vault.root().to_path_buf());
-            if canon_target != canon_current {
-                if let Ok(mut other) = Vault::open(&target_root) {
-                    return collect_from_single_vault(&mut other, Some(lookup_pid.to_string()));
-                }
-            }
-        }
+    let home = workspace
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| effective_ks_home_for_vault(vault.root()));
+    let (scope, active, ..) = read_mcp_tray_config_in_home(&home);
+    let target = if scope != "all" {
+        resolve_registered_project(&home, &scope)
+    } else if workspace.is_some() {
+        req_pid
+            .map(|pid| sanitize_project_slug(pid, ""))
+            .or(active)
+            .and_then(|pid| resolve_registered_project(&home, &pid))
+    } else if let Some(pid) = req_pid {
+        resolve_project_root_in_home(&home, pid, Some(vault.root()))
+            .filter(|root| is_initialized_vault_dir(root))
+    } else {
+        Some(vault.root().to_path_buf())
+    };
+    let Some(root) = target else {
+        return VaultPromptContext::default();
+    };
+    let pid = resolve_vault_project_id_from_root(&root);
+    let root = std::fs::canonicalize(&root).unwrap_or(root);
+    if root != std::fs::canonicalize(vault.root()).unwrap_or_else(|_| vault.root().to_path_buf()) {
+        return Vault::open(&root)
+            .map(|mut other| collect_from_single_vault(&mut other, Some(pid)))
+            .unwrap_or_default();
     }
-
-    let pid = resolve_vault_project_id_from_root(vault.root());
-    collect_from_single_vault(vault, Some(pid))
+    // A prompt can be the first request after a format upgrade. Do not
+    // read context from future tables or change the caller's live scene.
+    match vault.read_only_after_upgrade() {
+        Ok(Some(mut projection)) => collect_from_single_vault(&mut projection, Some(pid)),
+        Ok(None) => collect_from_single_vault(vault, Some(pid)),
+        Err(_) => VaultPromptContext::default(),
+    }
 }
 
 fn collect_from_single_vault(vault: &mut Vault, project_id: Option<String>) -> VaultPromptContext {
@@ -262,8 +277,17 @@ pub fn render_mcp_prompt(
     name: &str,
     arguments: &Value,
 ) -> std::result::Result<Value, String> {
+    render_mcp_prompt_in_home(vault, None, name, arguments)
+}
+
+pub(crate) fn render_mcp_prompt_in_home(
+    vault: Option<&mut Vault>,
+    workspace: Option<&Path>,
+    name: &str,
+    arguments: &Value,
+) -> std::result::Result<Value, String> {
     let requested_pid = arg_str(arguments, "project_id");
-    let ctx = collect_vault_context(vault, requested_pid);
+    let ctx = collect_vault_context(vault, workspace, requested_pid);
     let project_line = format_project_clause(requested_pid, &ctx);
     let mode_line = format_mode_clause(&ctx);
 

@@ -544,6 +544,29 @@ fn undo_restores_a_specific_mutation_and_is_confirmed_like_other_writes() {
 }
 
 #[test]
+fn explicitly_supplied_standalone_vault_needs_no_registry_for_sequential_calls() {
+    let (tmp, mut vault) = fresh_vault();
+    Vault::write_mcp_permission_to_root(tmp.path(), "allow_writes").unwrap();
+    let before = fs::read(tmp.path().join(CASE)).unwrap();
+    let id = keystave_core::resolve_vault_project_id_from_root(tmp.path());
+    let input = [
+        json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{"name":"keystave_overview","arguments":{"project_id":id}}}),
+        json!({"jsonrpc":"2.0", "id":2, "method":"tools/call", "params":{"name":"keystave_upsert","arguments":upsert_args()}}),
+    ].map(|row| row.to_string()).join("\n");
+    let mut output = Vec::new();
+    serve_mcp_stdio(&mut vault, Cursor::new(input), &mut output).unwrap();
+    let replies = String::from_utf8(output).unwrap();
+    assert_eq!(replies.lines().count(), 2);
+    for line in replies.lines() {
+        let response: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(response["result"]["isError"], false, "{response}");
+    }
+    assert_ne!(fs::read(tmp.path().join(CASE)).unwrap(), before);
+    assert!(!tmp.path().join(".keystave/projects.json").exists());
+    assert!(!tmp.path().join(".keystave/tray-config.json").exists());
+}
+
+#[test]
 fn confirmed_mcp_writes_follow_neither_an_active_switch_nor_a_relocated_id() {
     use keystave_core::{
         register_project_in_home, relocate_project_in_home, update_active_project_id_in_home,

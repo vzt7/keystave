@@ -104,12 +104,21 @@ struct LiveMcpAgentSession {
 
 impl LiveMcpAgentSession {
     fn spawn(vault_path: &Path, ks_home: &Path, capabilities: Value) -> Self {
+        Self::start(ks_home, Some(vault_path), capabilities)
+    }
+
+    fn start(ks_home: &Path, vault: Option<&Path>, capabilities: Value) -> Self {
         let ks_bin = env!("CARGO_BIN_EXE_keystave");
-        let mut child = Command::new(ks_bin)
+        let mut command = Command::new(ks_bin);
+        command
+            .current_dir(ks_home.parent().unwrap())
             .env("KEYSTAVE_HOME", ks_home)
-            .arg("mcp")
-            .arg("--vault")
-            .arg(vault_path)
+            .env_remove("KEYSTAVE_VAULT")
+            .arg("mcp");
+        if let Some(root) = vault {
+            command.arg("--vault").arg(root);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -170,6 +179,367 @@ impl LiveMcpAgentSession {
         let status = child.wait().expect("wait keystave mcp");
         assert!(status.success(), "keystave mcp exited with {status}");
     }
+}
+
+fn registered_project(home: &Path, name: &str) -> (PathBuf, String) {
+    let root = home.parent().unwrap().join(name);
+    keystave_core::Vault::init(&root).unwrap();
+    let id = keystave_core::register_project_in_home(home, &root)
+        .unwrap()
+        .project_id;
+    (root, id)
+}
+
+#[test]
+fn stdio_does_not_reuse_a_removed_project_or_a_lost_active_selection() {
+    use keystave_core::{remove_project_from_home, update_active_project_id_in_home, Vault};
+    for change in [
+        "remove",
+        "remove-explicit",
+        "missing-active",
+        "missing-both",
+        "broken",
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("profile");
+        let (a, id) = registered_project(&home, "A");
+        update_active_project_id_in_home(&home, &id).unwrap();
+        Vault::write_mcp_permission_to_ks_dir(&home, "allow_writes").unwrap();
+        let explicit = (change == "remove-explicit").then_some(a.as_path());
+        let mut agent = LiveMcpAgentSession::start(&home, explicit, json!({}));
+        let upsert = |name: &str| {
+            json!({
+                "case_id": "getting-started",
+                "nodes": [{"id": name, "kind": "note", "content": name}]
+            })
+        };
+        let first = agent.call_tool("keystave_upsert", upsert("before"));
+        assert_eq!(first["result"]["isError"], false, "{first}");
+        let mutation = first["result"]["structuredContent"]["mutation_id"]
+            .as_str()
+            .unwrap();
+        let case = a.join(".keystave/cases/getting-started.md");
+        let before = fs::read(&case).unwrap();
+        let history = || {
+            let vault = Vault::open(&a).unwrap();
+            serde_json::to_value(vault.overview().unwrap().recent_mutations).unwrap()
+        };
+        let original_history = history();
+        let registry = home.join("projects.json");
+        match change {
+            "missing-active" => {
+                let (_, b) = registered_project(&home, "B");
+                update_active_project_id_in_home(&home, &b).unwrap();
+                fs::remove_file(home.join("tray-config.json")).unwrap();
+            }
+            "missing-both" => {
+                fs::remove_file(&registry).unwrap();
+                fs::remove_file(home.join("tray-config.json")).unwrap();
+            }
+            "broken" => fs::write(&registry, "{").unwrap(),
+            _ => assert!(remove_project_from_home(&home, &id).unwrap()),
+        }
+        let denied = |resp: Value| assert_eq!(resp["result"]["isError"], true, "{change}: {resp}");
+        denied(agent.call_tool("keystave_upsert", upsert("after")));
+        denied(agent.call_tool("keystave_undo", json!({"mutation_id": mutation})));
+        if change != "missing-active" {
+            denied(agent.call_tool(
+                "keystave_undo",
+                json!({"project_id": id, "mutation_id": mutation}),
+            ));
+            denied(agent.call_tool("keystave_overview", json!({"project_id":id})));
+        }
+        denied(agent.call_tool("keystave_overview", json!({})));
+        let prompt = agent.rpc("prompts/get", json!({"name":"onboard-sources"}));
+        let text = prompt["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap();
+        assert!(!text.contains(&id), "{text}");
+        if change != "broken" {
+            assert!(keystave_core::read_mcp_tray_config_in_home(&home)
+                .1
+                .is_none());
+        }
+        assert_eq!(fs::read(&case).unwrap(), before);
+        assert_eq!(history(), original_history);
+        if change != "broken" {
+            let (_, next) = registered_project(&home, "new");
+            update_active_project_id_in_home(&home, &next).unwrap();
+            let reply = agent.call_tool("keystave_upsert", upsert("reconnected"));
+            assert_eq!(reply["result"]["isError"], false, "{reply}");
+            assert_eq!(fs::read(&case).unwrap(), before);
+        }
+        agent.close();
+    }
+}
+
+#[test]
+fn stdio_live_upgrade_keeps_reads_available_and_rejects_writes_until_reopen() {
+    use keystave_core::{write_mcp_tray_config_in_home, Vault};
+    for pinned in [false, true] {
+        let tmp = TempDir::new().unwrap();
+        let home = tmp.path().join("profile");
+        let (root, id) = registered_project(&home, "A");
+        let scope = if pinned { id.as_str() } else { "all" };
+        write_mcp_tray_config_in_home(&home, scope, Some(&id), "none", false).unwrap();
+        Vault::write_mcp_permission_to_ks_dir(&home, "allow_writes").unwrap();
+        let mut agent = LiveMcpAgentSession::start(&home, None, json!({}));
+        let first = agent.call_tool("keystave_overview", json!({}));
+        assert_eq!(
+            first["result"]["structuredContent"]["active_project_id"],
+            id
+        );
+        let mut other = Vault::open(&root).unwrap();
+        other
+            .create_source_document("sources/unseen.md", "new note")
+            .unwrap();
+        if pinned {
+            other.db().connection().execute_batch(
+                "ALTER TABLE project_revision RENAME TO future_revision; PRAGMA user_version=99;"
+            ).unwrap();
+        } else {
+            let path = root.join(".keystave/project.json");
+            let mut meta: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            meta["keystave"]["format"] = json!(99);
+            fs::write(path, meta.to_string()).unwrap();
+        }
+        let case = root.join(".keystave/cases/getting-started.md");
+        let before = fs::read(&case).unwrap();
+        for (name, args) in [
+            ("keystave_overview", json!({})),
+            ("keystave_recall", json!({"query":"sample"})),
+            ("keystave_list_sources", json!({})),
+        ] {
+            let reply = agent.call_tool(name, args);
+            assert_eq!(reply["result"]["isError"], false, "{scope} {name}: {reply}");
+            if name == "keystave_list_sources" {
+                assert!(reply.to_string().contains("unseen.md"), "{reply}");
+            }
+        }
+        let denied = agent.call_tool("keystave_upsert", json!({
+            "case_id":"getting-started","nodes":[{"id":"after","kind":"note","content":"blocked"}]
+        }));
+        assert_eq!(denied["result"]["isError"], true, "{denied}");
+        assert_eq!(fs::read(case).unwrap(), before);
+        agent.close();
+    }
+}
+
+#[test]
+fn workspace_discovery_and_recall_skip_a_replaced_project() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let (_, active) = registered_project(&home, "A");
+    let (b, replaced) = registered_project(&home, "B");
+    keystave_core::update_active_project_id_in_home(&home, &active).unwrap();
+    let mut agent = LiveMcpAgentSession::start(&home, None, json!({}));
+    fs::write(
+        b.join(".keystave/project.json"),
+        r#"{"project_id":"different"}"#,
+    )
+    .unwrap();
+    let overview = agent.call_tool("keystave_overview", json!({}));
+    let projects = &overview["result"]["structuredContent"]["available_projects"];
+    assert_eq!(projects.as_array().unwrap().len(), 1, "{overview}");
+    assert_eq!(projects[0]["project_id"], active);
+    let recall = agent.call_tool(
+        "keystave_recall",
+        json!({"cross_project":true,"query":"sample"}),
+    );
+    assert_eq!(
+        recall["result"]["structuredContent"]["searched_projects"],
+        json!([active])
+    );
+    let target = agent.call_tool(
+        "keystave_recall",
+        json!({"project_ids":[replaced],"query":"sample"}),
+    );
+    assert_eq!(target["result"]["isError"], true);
+    agent.close();
+}
+
+#[test]
+fn stdio_explicit_target_is_available_without_adopting_it_as_the_default() {
+    use keystave_core::{write_mcp_tray_config_in_home, Vault};
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let (a, first) = registered_project(&home, "A");
+    let (b, second) = registered_project(&home, "B");
+    Vault::write_mcp_permission_to_ks_dir(&home, "allow_writes").unwrap();
+    write_mcp_tray_config_in_home(&home, "all", Some(&first), "none", false).unwrap();
+    fs::rename(&a, tmp.path().join("offline-a")).unwrap();
+    let tray = home.join("tray-config.json");
+    let before = fs::read(&tray).unwrap();
+    let case = b.join(".keystave/cases/getting-started.md");
+    let initial = fs::read(&case).unwrap();
+    for args in [
+        json!({"project_id":second, "switch_project":false, "query":"sample"}),
+        json!({"project_ids":[second], "query":"sample"}),
+        json!({"project_id":"all", "query":"sample"}),
+        json!({"project_ids":["*"], "query":"sample"}),
+        json!({"cross_project":true, "query":"sample"}),
+    ] {
+        let mut agent = LiveMcpAgentSession::start(&home, None, json!({}));
+        let reply = agent.call_tool("keystave_recall", args);
+        assert_eq!(
+            reply["result"]["structuredContent"]["searched_projects"],
+            json!([second]),
+            "{reply}"
+        );
+        let write = agent.call_tool("keystave_upsert", json!({
+            "case_id":"getting-started", "nodes":[{"id":"blocked","kind":"note","content":"blocked"}]
+        }));
+        assert_eq!(write["result"]["isError"], true, "{write}");
+        agent.close();
+    }
+    assert_eq!(fs::read(&tray).unwrap(), before);
+    assert_eq!(fs::read(case).unwrap(), initial);
+    assert!(!a.exists());
+}
+
+#[test]
+fn stdio_mounts_the_pin_independently_of_an_offline_active_project_at_startup_and_retry() {
+    use keystave_core::{write_mcp_tray_config_in_home, Vault};
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let (a, first) = registered_project(&home, "A");
+    let (b, second) = registered_project(&home, "B");
+    Vault::write_mcp_permission_to_ks_dir(&home, "allow_writes").unwrap();
+    write_mcp_tray_config_in_home(&home, &second, Some(&first), "none", false).unwrap();
+    let tray = home.join("tray-config.json");
+    let before = fs::read(&tray).unwrap();
+    fs::rename(&a, tmp.path().join("offline-a")).unwrap();
+    for (delayed, explicit) in [
+        (false, None),
+        (false, Some(a.as_path())),
+        (true, None),
+        (true, Some(a.as_path())),
+    ] {
+        let offline = tmp.path().join("offline-b");
+        if delayed {
+            fs::rename(&b, &offline).unwrap();
+        }
+        let mut agent = LiveMcpAgentSession::start(&home, explicit, json!({}));
+        if delayed {
+            let unavailable = agent.call_tool("keystave_overview", json!({}));
+            assert_eq!(unavailable["result"]["isError"], true);
+            assert!(!a.exists() && !b.exists());
+            if explicit.is_some() {
+                write_mcp_tray_config_in_home(&home, "all", Some(&first), "none", false).unwrap();
+                let reply = agent.call_tool("keystave_overview", json!({}));
+                assert_eq!(reply["result"]["isError"], true);
+                assert!(!a.exists());
+                write_mcp_tray_config_in_home(&home, &second, Some(&first), "none", false).unwrap();
+            }
+            fs::rename(&offline, &b).unwrap();
+        }
+        for args in [json!({}), json!({"project_id":second})] {
+            let reply = agent.call_tool("keystave_overview", args);
+            let result = &reply["result"]["structuredContent"];
+            assert_eq!(result["active_project_id"], second, "{reply}");
+            assert_eq!(result["mcp_project_scope"], second);
+        }
+        let prompt = agent.rpc("prompts/get", json!({"name":"onboard-sources"}));
+        let text = prompt["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap();
+        assert!(text.contains(&second), "{text}");
+        let conflict = agent.call_tool("keystave_overview", json!({"project_id":first}));
+        assert_eq!(conflict["result"]["isError"], true);
+        let reply = agent.call_tool("keystave_upsert", json!({
+            "case_id":"getting-started", "nodes":[{"id":format!("pin-{delayed}-{}", explicit.is_some()),"kind":"note","content":"B"}]
+        }));
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        agent.close();
+        assert_eq!(fs::read(&tray).unwrap(), before);
+        assert!(!a.exists());
+    }
+}
+
+#[test]
+fn stdio_uses_the_live_write_targets_permission_after_repinning() {
+    use keystave_core::{write_mcp_tray_config_in_home, Vault};
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let (a, first) = registered_project(&home, "A");
+    let (b, second) = registered_project(&home, "B");
+    let b_config = b.join(".keystave/config.toml");
+    let original_b_config = fs::read(&b_config).unwrap();
+    Vault::write_mcp_permission_to_ks_dir(&home, "allow_writes").unwrap();
+    Vault::write_mcp_permission_to_root(&a, "allow_writes").unwrap();
+    Vault::write_mcp_permission_to_root(&b, "read_only").unwrap();
+    write_mcp_tray_config_in_home(&home, "all", Some(&first), "none", false).unwrap();
+    let mut agent = LiveMcpAgentSession::start(&home, None, json!({"elicitation":{"form":{}}}));
+    let overview = agent.call_tool("keystave_overview", json!({}));
+    assert_eq!(
+        overview["result"]["structuredContent"]["active_project_id"],
+        first
+    );
+    let a_case = a.join(".keystave/cases/getting-started.md");
+    let b_case = b.join(".keystave/cases/getting-started.md");
+    let original_a = fs::read(&a_case).unwrap();
+    let original_b = fs::read(&b_case).unwrap();
+    let write = |id: &str| {
+        json!({"case_id":"getting-started",
+        "nodes":[{"id":id,"kind":"note","content":id}]})
+    };
+
+    write_mcp_tray_config_in_home(&home, &second, Some(&first), "none", false).unwrap();
+    let pinned = agent.call_tool("keystave_overview", json!({}));
+    assert_eq!(
+        pinned["result"]["structuredContent"]["active_project_id"],
+        second
+    );
+    let blocked = agent.call_tool("keystave_upsert", write("blocked-by-b"));
+    assert_eq!(blocked["result"]["isError"], true, "{blocked}");
+    assert!(blocked["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("read_only"));
+    assert_eq!(fs::read(&b_case).unwrap(), original_b);
+
+    Vault::write_mcp_permission_to_root(&a, "read_only").unwrap();
+    Vault::write_mcp_permission_to_root(&b, "allow_writes").unwrap();
+    let allowed = agent.call_tool("keystave_upsert", write("allowed-by-b"));
+    assert_eq!(allowed["result"]["isError"], false, "{allowed}");
+    let committed = fs::read_to_string(&b_case).unwrap();
+    assert!(committed.contains("allowed-by-b"));
+
+    fs::write(b_config, original_b_config).unwrap();
+    Vault::write_mcp_permission_to_ks_dir(&home, "confirm_writes").unwrap();
+    let prompt = agent.call_tool("keystave_upsert", write("global-confirm"));
+    assert_eq!(prompt["result"]["resultType"], "input_required", "{prompt}");
+    write_mcp_tray_config_in_home(&home, "all", Some(&first), "none", false).unwrap();
+    let refused = agent.call_tool("keystave_upsert", write("blocked-by-a"));
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert_eq!(fs::read(&a_case).unwrap(), original_a);
+    assert_eq!(fs::read_to_string(&b_case).unwrap(), committed);
+    agent.close();
+}
+
+#[test]
+fn removing_the_last_registration_cancels_pending_stdio_confirmation() {
+    use keystave_core::{remove_project_from_home, update_active_project_id_in_home};
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let (a, id) = registered_project(&home, "A");
+    update_active_project_id_in_home(&home, &id).unwrap();
+    let mut agent = LiveMcpAgentSession::start(&home, None, json!({"elicitation":{"form":{}}}));
+    let case = a.join(".keystave/cases/getting-started.md");
+    let before = fs::read(&case).unwrap();
+    let mut request = json!({"name":"keystave_upsert","arguments":{
+        "case_id":"getting-started","nodes":[{"id":"confirmed","kind":"note","content":"A"}]
+    }});
+    let asked = agent.rpc("tools/call", request.clone());
+    assert_eq!(asked["result"]["resultType"], "input_required");
+    assert!(remove_project_from_home(&home, &id).unwrap());
+    request["requestState"] = asked["result"]["requestState"].clone();
+    request["inputResponses"] =
+        json!({"keystave_confirm":{"action":"accept","content":{"confirm":true}}});
+    let refused = agent.rpc("tools/call", request);
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    agent.close();
+    assert_eq!(fs::read(&case).unwrap(), before);
 }
 
 #[test]

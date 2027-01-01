@@ -541,6 +541,11 @@ impl Drop for TauriHostBridge {
     }
 }
 
+enum DispatchSource {
+    Webview(Option<WriteOrigin>),
+    HttpMcp,
+}
+
 /// Tauri v2 Host Bridge owning the `keystave-renderer` workbench controller and bridging the HUD's
 /// IPC commands (`apps/desktop/src`) to `keystave-core`.
 pub struct TauriHostBridge {
@@ -755,7 +760,12 @@ impl TauriHostBridge {
         known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
     ) -> Result<Value> {
         let origin = WriteOrigin::parse(command, &payload)?;
-        self.dispatch_ipc_inner(command, payload, known_revisions, origin)
+        self.dispatch_ipc_inner(
+            command,
+            payload,
+            known_revisions,
+            DispatchSource::Webview(origin),
+        )
     }
 
     /// Only the authenticated HTTP listener calls this method. No webview field
@@ -763,9 +773,9 @@ impl TauriHostBridge {
     pub fn dispatch_http_mcp_rpc(&self, rpc: Value) -> Result<Value> {
         self.dispatch_ipc_inner(
             "dispatch_builtin_mcp_rpc",
-            json!({ "agent_name": "mcp:http-client", "rpc": rpc }),
+            json!({ "rpc": rpc }),
             None,
-            None,
+            DispatchSource::HttpMcp,
         )
     }
 
@@ -774,9 +784,9 @@ impl TauriHostBridge {
         command: &str,
         payload: Value,
         known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
-        origin: Option<WriteOrigin>,
+        source: DispatchSource,
     ) -> Result<Value> {
-        let result = self.dispatch_checked(command, payload, known_revisions, origin.as_ref());
+        let result = self.dispatch_checked(command, payload, known_revisions, source);
         #[cfg(test)]
         if let Ok(ref reply) = result {
             ipc_contract_tests::assert_reply(command, reply);
@@ -801,10 +811,14 @@ impl TauriHostBridge {
     fn dispatch_checked(
         &self,
         command: &str,
-        payload: Value,
+        mut payload: Value,
         known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
-        origin: Option<&WriteOrigin>,
+        source: DispatchSource,
     ) -> Result<Value> {
+        let origin = match &source {
+            DispatchSource::Webview(origin) => origin.as_ref(),
+            DispatchSource::HttpMcp => None,
+        };
         let known_revisions = known_revisions.or_else(|| {
             payload
                 .get("_known_revisions")
@@ -889,14 +903,25 @@ impl TauriHostBridge {
         let retry_model = command == "organizer" && payload["action"] == "retry";
         let reset_index = command == "organizer"
             && matches!(payload["action"].as_str(), Some("configure" | "pause"));
-        let mut outcome = Self::dispatch_ipc_locked(
-            &mut wb,
-            command,
-            payload,
-            known_revisions,
-            precomputed_semantic.as_ref(),
-            origin.is_some(),
-        );
+        let mut outcome = match source {
+            DispatchSource::HttpMcp => {
+                if wb.active_project_root().is_some_and(|root| {
+                    keystave_core::projects::project_identity_matches(root, &wb.active_project_id)
+                }) {
+                    organizer::refresh_external_projection(&mut wb)?;
+                }
+                wb.dispatch_http_mcp_rpc(payload["rpc"].take(), precomputed_semantic.as_ref())
+                    .map(|reply| json!({ "rpc_response": reply }))
+            }
+            DispatchSource::Webview(_) => Self::dispatch_ipc_locked(
+                &mut wb,
+                command,
+                payload,
+                known_revisions,
+                precomputed_semantic.as_ref(),
+                origin.is_some(),
+            ),
+        };
         // A tray switch can arrive through a revision poll. A rebuild
         // discards the same derived bindings as mounting a new project.
         let remounted = polled_project.is_some_and(|p| p != wb.active_project_id)

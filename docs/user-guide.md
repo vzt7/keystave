@@ -116,7 +116,7 @@ When a note changes in a way that conflicts with an earlier decision, Auto-extra
 
 **Reopening a legacy project.** If an older project lacks an ID, select its original folder again in the project picker. Keystave can restore the registered ID when the existing project files are compatible. If the folder belongs to a different project, check its location before proceeding.
 
-**Unsaved conversations.** If a conversation fails to save, cancel and restore access to the project to try again. Choosing **Discard changes** removes the unsaved messages from the conversation immediately. The next message uses the saved history.
+**Unsaved conversations.** If a conversation fails to save, cancel and restore access to the project to try again. Choosing **Discard changes** removes the unsaved messages from the conversation immediately. The next message uses the saved history. A new What-If conversation inherits only saved messages from the main conversation. Messages you added on the branch stay there.
 
 Keystave leaves your files in place. The local `.keystave/` folder holds structured Markdown, alternative scenarios and a search index you can rebuild. You can still use your editor, Git and backups.
 

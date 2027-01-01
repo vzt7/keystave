@@ -862,7 +862,33 @@ test("a newer read-only project can replay old questions without persisting new 
   await runtime.flushSessionWrites();
   assert.match(JSON.stringify(requests[0].body.messages), /readable history/);
   assert.match(JSON.stringify(await runtime.restoreSession("p", "main")), /in memory/);
+  runtime.syncSessionBranch("p", "what-if/read-only");
+  const fork = await runtime.restoreSession("p", "what-if/read-only");
+  assert.deepEqual(fork.map(m => m.content), ["readable history"]);
   assert.equal(store.saves.length, 0);
+});
+
+test("recovering write access only saves temporary replies when the same conversation continues", async () => {
+  const { relayLlmStream } = sseResponder(["temporary reply", "next reply"].map(content => [delta({ content }, "stop")]));
+  const store = memoryStore({ "p::main::default": [{ role: "user", content: "saved" }] });
+  let readOnly = true;
+  store.sessionStore.isReadOnly = () => readOnly;
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("while paused");
+  readOnly = false;
+  await runtime.flushSessionWrites();
+  runtime.syncSessionBranch("p", "what-if/before-resuming");
+  const before = await runtime.restoreSession("p", "what-if/before-resuming");
+  assert.deepEqual(before.map(m => m.content), ["saved"]);
+  assert.equal(store.saves.length, 0);
+  runtime.syncSessionBranch("p", "main");
+  await runtime.runPrompt("after repair");
+  await runtime.flushSessionWrites();
+  assert.equal(store.saves.length, 1);
+  assert.match(JSON.stringify(store.saves[0].messages), /while paused.*temporary reply.*after repair.*next reply/);
+  runtime.syncSessionBranch("p", "what-if/after-resuming");
+  const after = await runtime.restoreSession("p", "what-if/after-resuming");
+  assert.deepEqual(after, store.saves[0].messages);
 });
 
 test("two turns, reset and a delayed flush respect disk order, also after restart", async () => {
@@ -939,6 +965,148 @@ function failSessionSaves(store: ReturnType<typeof memoryStore>) {
   store.sessionStore.onSaveBlocked = (_, callback) => { discard = callback; };
   return { discard: () => discard(), recover: () => { store.sessionStore.save = save; } };
 }
+
+for (const variant of ["turn", "reset", "first turn"]) {
+  test(`a branch visited before discarding a failed main ${variant} inherits only saved messages`, async () => {
+    const replies = variant === "reset" ? ["branch reply"] : ["abandoned reply", "branch reply"];
+    const { requests, relayLlmStream } = sseResponder(replies.map(content => [delta({ content }, "stop")]));
+    const store = memoryStore({ "p::main::default": [{ role: "user", content: "saved" }] });
+    const { discard, recover } = failSessionSaves(store);
+    const runtime = runtimeWithStore(relayLlmStream, store);
+    await runtime.openLatestConversation("p", "main");
+    if (variant === "first turn") runtime.startConversation("p", "main");
+    if (variant === "reset") runtime.resetCurrentBranchSession();
+    else await runtime.runPrompt("abandoned message");
+
+    const branch = "what-if/visited";
+    const fork = runtime.syncSessionBranch("p", branch);
+    const initial = await runtime.restoreSession("p", branch);
+    runtime.syncSessionBranch("p", "main");
+    await assert.rejects(runtime.flushSessionWrites("p", "", { beforeLeave: true }), /disk full/);
+    await discard();
+    recover();
+    runtime.syncSessionBranch("p", branch);
+    await runtime.runPrompt("branch question", { session: { projectId: "p", branchId: branch } });
+    await runtime.flushSessionWrites();
+
+    const saved = variant === "first turn" ? [] : ["saved"];
+    assert.equal(fork.forkedFromMain, saved.length > 0);
+    assert.deepEqual(initial.map(m => m.content), saved);
+    const request = requests.at(-1)!.body.messages;
+    assert.match(request[0].content, /Keystave/);
+    assert.deepEqual(request.slice(1).map((m: any) => m.content), [...saved, "branch question"]);
+    const history = store.files.get(`p::${branch}::default`)!;
+    assert.equal(history.length, saved.length + 2);
+    assert.doesNotMatch(JSON.stringify(history), /abandoned/);
+  });
+}
+
+test("only acknowledged snapshots feed new forks across a pending save, retry and reset", async () => {
+  const { relayLlmStream } = sseResponder(["first", "second"].map(content => [delta({ content }, "stop")]));
+  const store = memoryStore({ "p::main::default": [{ role: "user", content: "saved" }] });
+  const blocked = pauseSessionWrite(store);
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  const fork = async (name: string) => {
+    const branch = "what-if/" + name;
+    runtime.syncSessionBranch("p", branch);
+    const history = await runtime.restoreSession("p", branch);
+    runtime.syncSessionBranch("p", "main");
+    return history.map((m: any) => typeof m.content === "string" ? m.content : m.content[0].text);
+  };
+  await runtime.runPrompt("one");
+  const pending = await fork("pending");
+  const { recover } = failSessionSaves(store);
+  await runtime.runPrompt("two");
+  blocked.release();
+  await assert.rejects(runtime.flushSessionWrites(), /disk full/);
+  assert.deepEqual(pending, ["saved"]);
+  const beforeRetry = await fork("before-retry");
+  assert.deepEqual(beforeRetry, ["saved", "one", "first"]);
+  recover();
+  await runtime.flushSessionWrites();
+  assert.deepEqual(await fork("after-retry"), ["saved", "one", "first", "two", "second"]);
+  assert.deepEqual(await fork("pending"), pending);
+  runtime.resetCurrentBranchSession();
+  await runtime.flushSessionWrites();
+  assert.deepEqual(await fork("after-reset"), []);
+  assert.deepEqual(await fork("before-retry"), beforeRetry);
+});
+
+test("an independent branch can answer while main's save fails, then continue after main discards", async () => {
+  const { requests, relayLlmStream } = sseResponder(
+    ["abandoned reply", "branch reply", "continued"].map(content => [delta({ content }, "stop")]),
+  );
+  const store = memoryStore({ "p::main::default": [{ role: "user", content: "saved" }] });
+  const save = store.sessionStore.save;
+  store.sessionStore.save = async (...args) => {
+    if (args[1] === "main") throw new Error("disk full");
+    return save(...args);
+  };
+  let discard!: () => Promise<void>;
+  store.sessionStore.onSaveBlocked = (_, callback) => { discard = callback; };
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("abandoned question");
+  const session = { projectId: "p", branchId: "what-if/live" };
+  runtime.syncSessionBranch("p", session.branchId);
+  await runtime.runPrompt("branch question", { session });
+  await assert.rejects(runtime.flushSessionWrites("p", "", { beforeLeave: true }), /disk full/);
+  await discard();
+  await runtime.runPrompt("follow up", { session });
+  await runtime.flushSessionWrites();
+  assert.deepEqual(requests[2].body.messages.slice(1).map((m: any) => m.content),
+    ["saved", "branch question", "branch reply", "follow up"]);
+  assert.deepEqual(store.saves.map(s => s.key), ["p::what-if/live::default", "p::what-if/live::default"]);
+  assert.doesNotMatch(JSON.stringify(store.saves), /abandoned/);
+});
+
+test("a slow branch restore overrides its fork even as the failed main save is discarded", async () => {
+  const { requests, relayLlmStream } = sseResponder(["abandoned", "done"].map(content => [delta({ content }, "stop")]));
+  const store = memoryStore({
+    "p::main::default": [{ role: "user", content: "saved main" }],
+    "p::what-if/old::default": [{ role: "user", content: "saved branch" }],
+  });
+  const { recover, discard } = failSessionSaves(store);
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("unsaved main");
+  const session = { projectId: "p", branchId: "what-if/old" };
+  let release!: () => void;
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  const load = store.sessionStore.load;
+  store.sessionStore.load = async (...args) => {
+    if (args[1] === session.branchId) await paused;
+    return load(...args);
+  };
+  runtime.syncSessionBranch("p", session.branchId);
+  const restoring = runtime.restoreSession("p", session.branchId);
+  await assert.rejects(runtime.flushSessionWrites("p", "", { beforeLeave: true }), /disk full/);
+  await discard();
+  recover();
+  const turning = runtime.runPrompt("continue", { session });
+  await settle();
+  assert.equal(requests.length, 1);
+  release();
+  await Promise.all([restoring, turning]);
+  await runtime.flushSessionWrites();
+  assert.deepEqual(requests[1].body.messages.slice(1).map((m: any) => m.content), ["saved branch", "continue"]);
+  assert.doesNotMatch(JSON.stringify(store.saves), /main|abandoned/);
+});
+
+test("a new fork uses the same bounded history as a fresh restore", async () => {
+  const { relayLlmStream } = sseResponder([[delta({ content: "latest reply" }, "stop")]]);
+  const original = Array.from({ length: 200 }, (_, i) => [
+    { role: "user", content: `question ${i}`, timestamp: i * 2 },
+    { role: "assistant", content: [{ type: "text", text: `reply ${i}` }], stopReason: "stop", timestamp: i * 2 + 1 },
+  ]).flat();
+  const store = memoryStore({ "p::main::default": original });
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("latest question");
+  await runtime.flushSessionWrites();
+  const saved = store.files.get("p::main::default")!;
+  assert.equal(saved.length, 400);
+  assert.equal(saved[0].content, "question 1");
+  runtime.syncSessionBranch("p", "what-if/long");
+  assert.deepEqual(await runtime.restoreSession("p", "what-if/long"), saved);
+});
 
 for (const variant of ["turn", "reset", "new thread"]) {
   test(`discarding a failed ${variant} restores the disk transcript for later prompts and saves`, async () => {
@@ -1046,6 +1214,9 @@ test("old discard consent cannot clear a running turn or newer memory-only histo
   await discard();
   assert.ok(runtime.hasPendingSessionWrites("p"));
   assert.match(JSON.stringify(runtime.agent.state.messages), /one.*two/);
+  // The read-only turn must not make the earlier unsaved message forkable.
+  runtime.syncSessionBranch("p", "what-if/offline");
+  assert.deepEqual(await runtime.restoreSession("p", "what-if/offline"), []);
 });
 
 test("discard consent only releases the specific failed snapshot the user reviewed", async () => {

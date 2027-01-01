@@ -582,7 +582,7 @@ export class KeystavePiAgentRuntime {
   private sessionAgents = new Map<string, Agent>();
   /** Per-session running-turn options so concurrent turns never clobber each other. */
   private runningTurns = new Map<string, RunningTurnState>();
-  /** Each session's last committed transcript in this run. */
+  /** Forkable history. Live turns and unacknowledged writes stay on their own Agent. */
   private branchSessionTree = new Map<string, AgentMessage[]>();
   private sessionRefs = new Map<string, SessionRef>();
   /** The open conversation of each branch. An unopened branch uses the default. */
@@ -1036,20 +1036,8 @@ export class KeystavePiAgentRuntime {
     return this.sessionAgents.get(key)?.state.messages ?? this.branchSessionTree.get(key) ?? [];
   }
 
-  /** Committed messages safe to fork from (excludes an in-flight streaming turn). */
-  private getCommittedMessages(key: string): AgentMessage[] | undefined {
-    if (this.isSessionBusyKey(key)) {
-      return this.branchSessionTree.get(key);
-    }
-    return this.sessionAgents.get(key)?.state.messages ?? this.branchSessionTree.get(key);
-  }
-
   /** Makes `key` the active session without disturbing any other session running in the background. */
   private activateSession(key: string, initialMessages?: AgentMessage[]) {
-    const outgoing = this.sessionAgents.get(this.activeSessionKey);
-    if (outgoing && !this.isSessionBusyKey(this.activeSessionKey)) {
-      this.branchSessionTree.set(this.activeSessionKey, outgoing.state.messages.slice());
-    }
     if (initialMessages && !this.sessionAgents.has(key)) {
       this.branchSessionTree.set(key, initialMessages.slice());
     }
@@ -1085,8 +1073,8 @@ export class KeystavePiAgentRuntime {
     let targetMessages = existingAgent ? undefined : this.branchSessionTree.get(nextKey);
     if (!existingAgent && !targetMessages) {
       const mainKey = this.sessionFor(projectId, "main").key;
-      const mainMessages = this.getCommittedMessages(mainKey);
-      if (ref.branchId !== "main" && mainMessages && mainMessages.length > 0) {
+      const mainMessages = this.branchSessionTree.get(mainKey);
+      if (ref.branchId !== "main" && mainMessages?.some(m => m.role !== "system")) {
         targetMessages = mainMessages.slice();
         forkedFromMain = true;
       } else {
@@ -1302,7 +1290,6 @@ export class KeystavePiAgentRuntime {
     const origin = this.hostScope(key, "agent_session_save", false);
     const sessionAgent = this.getOrCreateSessionAgent(key);
     sessionAgent.reset();
-    this.branchSessionTree.set(key, sessionAgent.state.messages.slice());
     this.compactions.delete(key);
     this.promptedSessionKeys.add(key);
     this.persistSession(key, origin.project_root);
@@ -1487,11 +1474,19 @@ export class KeystavePiAgentRuntime {
   private persistSession(key: string, projectRoot: string) {
     const store = this.adapter.sessionStore;
     const ref = this.sessionRefs.get(key);
-    if (!store || !ref || this.deletedSessions.has(key) || this.deletingSessions.has(key)) return;
-    const messages = prepareTranscriptForSave((this.branchSessionTree.get(key) ?? []) as any[], MAX_SAVED_MESSAGES);
+    if (!ref || this.deletedSessions.has(key) || this.deletingSessions.has(key)) return;
+    const live = this.getSessionMessages(key);
+    if (!store) {
+      this.branchSessionTree.set(key, live.slice());
+      return;
+    }
+    const messages = prepareTranscriptForSave(live as any[], MAX_SAVED_MESSAGES) as AgentMessage[];
+    const baseline = this.systemBaseline(this.sessionAgents.get(key));
     const title = this.conversationTitles.get(key);
     this.saveSnapshot(key, async () => {
-      await store.save(ref.projectId, ref.branchId, ref.conversationId, messages as AgentMessage[], title, projectRoot);
+      await store.save(ref.projectId, ref.branchId, ref.conversationId, messages, title, projectRoot);
+      // Publish exactly the acknowledged snapshot. A later turn or reset may already be queued.
+      this.branchSessionTree.set(key, [...baseline, ...messages]);
       if (!messages.length) this.listedTitles.delete(key);
       else if (title) this.listedTitles.set(key, title);
     });
@@ -1861,10 +1856,9 @@ export class KeystavePiAgentRuntime {
     } finally {
       unsubscribe();
       this.runningTurns.delete(turnKey);
-      if (turnState.streamingStarted) {
-        this.branchSessionTree.set(turnKey, sessionAgent.state.messages.slice());
+      if (turnState.streamingStarted && !memoryOnly) {
         // The turn can complete in a background branch, or after the project was moved.
-        if (!memoryOnly) this.persistSession(turnKey, turnState.origin.project_root);
+        this.persistSession(turnKey, turnState.origin.project_root);
       }
       this.notifyBusyChange();
     }

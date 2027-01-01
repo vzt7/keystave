@@ -286,6 +286,9 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 ### [PIT-123] Lost Chat draft
 - Preserve text through prefill and file validation. See `AgentMenusIsland.test.tsx` and `AgentComposerChromeIsland.test.tsx`.
 
+### [PIT-125] A branch replays discarded messages
+- Fork from saved history. Check model input and storage in `piLlmStream.test.ts`.
+
 ### [PIT-30] Assistant replies show raw Markdown or arrive all at once
 - Use `renderAgentMarkdown` and `byok_proxy_stream`. See `agentMarkdown.test.ts` and `piLlmStream.test.ts`.
 

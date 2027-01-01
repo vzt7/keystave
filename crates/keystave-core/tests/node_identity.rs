@@ -236,7 +236,8 @@ fn external_duplicate_ids_are_reported_without_replacing_the_original_owner() {
     let (tmp, mut vault) = project();
     vault.upsert(&fact("zulu", "shared"), "test").unwrap();
     let duplicate = tmp.path().join(".keystave/cases/alpha.md");
-    let raw = "---\ncase_id: alpha\ntitle: Alpha\n---\n- [fact] #shared conflict\n";
+    let raw = "---\ncase_id: alpha\ntitle: Alpha\n---\n- [fact] #shared conflict\n\
+               - [fact] #question Refers to Zulu\n  - -> links: #shared\n";
     fs::write(&duplicate, raw).unwrap();
     let before = vault.snapshot_hash().unwrap();
     for result in [
@@ -244,16 +245,34 @@ fn external_duplicate_ids_are_reported_without_replacing_the_original_owner() {
         vault.rebuild().map(|_| ()),
     ] {
         let message = result.unwrap_err().to_string();
-        for fragment in ["cases/alpha.md", "cases/zulu.md", "#shared"] {
+        for fragment in [
+            ".keystave/cases/alpha.md",
+            ".keystave/cases/zulu.md",
+            "#shared",
+        ] {
             assert!(message.contains(fragment), "{message}");
         }
     }
     assert_eq!(vault.snapshot_hash().unwrap(), before);
     assert_eq!(fs::read_to_string(&duplicate).unwrap(), raw);
-    fs::write(&duplicate, raw.replace("#shared", "#fixed")).unwrap();
+    // Only the conflicting declaration changes. The link still points to Zulu.
+    fs::write(&duplicate, raw.replacen("#shared", "#fixed", 1)).unwrap();
     vault.sync_all().unwrap();
     let after = vault.snapshot_hash().unwrap();
     assert_eq!(vault.rebuild().unwrap().snapshot_hash, after);
+    let graph = vault.recall(&Default::default()).unwrap();
+    assert!(graph
+        .nodes
+        .iter()
+        .any(|n| n.id == "shared" && n.case_id == "zulu"));
+    assert!(graph
+        .nodes
+        .iter()
+        .any(|n| n.id == "fixed" && n.case_id == "alpha"));
+    assert!(graph
+        .edges
+        .iter()
+        .any(|e| e.source_id == "question" && e.target_id == "shared"));
 }
 
 #[test]

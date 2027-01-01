@@ -163,18 +163,19 @@ impl GraphDb {
                     "Invalid node id #{id} in {path}"
                 )));
             }
+            let duplicate = |paths: String| {
+                KeystaveError::InvalidInput(format!(
+                    "Duplicate node id #{id} in {paths}. Give each node a unique ID and check references to #{id}."
+                ))
+            };
             if !seen.insert(id.clone()) {
-                return Err(KeystaveError::InvalidInput(format!(
-                    "Duplicate node id #{id} in {path}"
-                )));
+                return Err(duplicate(format!(".keystave/{path}")));
             }
             let owner: Option<String> = owners
                 .query_row(params![id, MAIN_BRANCH], |r| r.get(0))
                 .optional()?;
             if let Some(other) = owner.filter(|other| other != path) {
-                return Err(KeystaveError::InvalidInput(format!(
-                    "Duplicate node id #{id} in {path} and {other}. Choose a unique id."
-                )));
+                return Err(duplicate(format!(".keystave/{path} and .keystave/{other}")));
             }
         }
         Ok(())

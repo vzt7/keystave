@@ -12,7 +12,7 @@
 
 ### 1.1 `cases/*.md` Syntax
 
-Mainline case nodes and principles share one project-wide ID namespace. Each `case_id` and each `principles_set` identifies one document in its tier. An explicit upsert can edit its own document's node. Duplicate IDs in a request or file, and attempts to take IDs from another document, fail before graph replacement. An external collision reports the ID and competing paths. Resolve ambiguous references in the original documents before retrying sync or rebuild. Core never renumbers existing references automatically.
+Mainline case nodes and principles share one project-wide ID namespace. Each `case_id` and each `principles_set` identifies one document in its tier. An explicit upsert can edit its own document's node. Duplicate IDs in a request or file, and attempts to take IDs from another document, fail before graph replacement. An external collision reports the ID and project-relative paths under `.keystave/`. [Resolve ambiguous references](../user-guide.md#files-offline-work-and-long-notes) before retrying sync or rebuild. Core never renumbers existing references automatically.
 
 External MCP mainline upserts require a stable non-empty ID. For anonymous inspector and built-in assistant writes Core reserves explicit IDs in the batch and searches from `<class-prefix>-101` after syncing Markdown, including folded nodes outside the scene. Explicit additions in the inspector fail on collision. The UI takes the final ID from the write result.
 

@@ -1679,3 +1679,96 @@ fn desktop_switch_and_external_poll_reject_a_replaced_project() {
         })
         .unwrap();
 }
+
+#[test]
+fn inspecting_an_identified_project_does_not_initialize_or_migrate_its_graph() {
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("home");
+    let folder = temp.path().join("offline");
+    let ks = folder.join(".keystave");
+    fs::create_dir_all(&ks).unwrap();
+    let meta = br#"{"project_id":"offline","name":"Offline"}"#;
+    fs::write(ks.join("project.json"), meta).unwrap();
+    let bridge = TauriHostBridge::open_workspace(home.clone(), None, 640, 360).unwrap();
+    let inspect = || {
+        bridge
+            .dispatch_current("inspect_project_directory", json!({"path":folder}))
+            .unwrap()
+    };
+    let pick = inspect();
+    assert_eq!(pick["result"]["suggested_name"], "Offline");
+    assert_eq!(fs::read_dir(&ks).unwrap().count(), 1);
+    // Previewing a registered inactive project also builds a project list.
+    keystave_core::register_project_in_home(&home, &folder).unwrap();
+    let registered = inspect();
+    assert_eq!(
+        registered["result"]["already_registered_project_id"],
+        "offline"
+    );
+    assert_eq!(fs::read_dir(&ks).unwrap().count(), 1);
+    assert_eq!(fs::read(ks.join("project.json")).unwrap(), meta);
+}
+
+#[test]
+fn picker_confirmations_cannot_initialize_or_mount_a_replacement() {
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("home");
+    let active = temp.path().join("active");
+    let bridge = TauriHostBridge::open_workspace(home.clone(), Some(&active), 640, 360).unwrap();
+    let send = |command, payload| bridge.dispatch_current(command, payload);
+    let registry = home.join("projects.json");
+    let before = fs::read(&registry).unwrap();
+    let selected = temp.path().join("selected");
+    let ks = selected.join(".keystave");
+    let meta = ks.join("project.json");
+    let inspect = || {
+        send("inspect_project_directory", json!({"path": selected})).unwrap()["result"]
+            ["inspection_revision"]
+            .clone()
+    };
+    let open = |revision: &Value| {
+        send(
+            "open_or_init_project_directory",
+            json!({"path":selected,"inspection_revision":revision}),
+        )
+    };
+    fs::create_dir_all(&ks).unwrap();
+    fs::write(&meta, br#"{"project_id":"original"}"#).unwrap();
+    let original = inspect();
+    assert!(original.is_string());
+    fs::rename(&selected, temp.path().join("moved")).unwrap();
+    assert!(open(&original).is_err());
+    assert!(!selected.exists());
+    fs::create_dir(&selected).unwrap();
+    let fresh = inspect();
+    assert!(open(&original).is_err());
+    assert!(!ks.exists());
+    fs::rename(&selected, temp.path().join("moved-again")).unwrap();
+    assert!(open(&fresh).is_err());
+    assert!(!selected.exists());
+    fs::create_dir_all(ks.join("cases")).unwrap();
+    let legacy = inspect();
+    fs::write(&meta, br#"{"project_id":"replacement"}"#).unwrap();
+    for stale in [&original, &fresh, &legacy] {
+        assert!(open(stale).is_err());
+        assert!(!ks.join("graph.sqlite").exists());
+        assert_eq!(fs::read(&registry).unwrap(), before);
+    }
+    let replacement = inspect();
+    fs::write(selected.join("idea.md"), "ordinary note edit").unwrap();
+    assert_eq!(
+        open(&replacement).unwrap()["active_project_id"],
+        "replacement"
+    );
+    let switch = |revision| {
+        send(
+            "switch_project",
+            json!({"project_id":"replacement","inspection_revision":revision}),
+        )
+    };
+    assert!(switch(&original).is_err());
+    assert_eq!(
+        switch(&replacement).unwrap()["active_project_id"],
+        "replacement"
+    );
+}

@@ -43,7 +43,7 @@ The webview applies the returned snapshot independently of command success. Writ
 
 For `provider: "builtin"`, status also reports `model_state` (`ready`, `missing`, `downloading` or `offline`). Status is passive. A local probe or sync can fetch missing files only with download permission. Sync and recall cannot use a stale override to switch between built-in and service embeddings. The host command `plugin_state_merge_source_index_consent` checks both `projectRoot` and `builtin` before granting [source indexing](../arch/storage-and-bitemporal.md#1-colocated-multi-project-vault-layout).
 
-`inspect_project_directory` can return `relocate_project_id` for a moved folder. Confirming calls `relocate_project_directory` with `reopen: true`, requiring a matching ID and opening the result. Omission preserves manual relocation, including compatible legacy folders.
+The picker echoes `inspection_revision` from `inspect_project_directory` on open/init or switch. The host checks location and identity again. For `relocate_project_id`, `relocate_project_directory` with `reopen: true` verifies the ID before opening. Manual relocation also accepts compatible pre-ID folders.
 
 Required fields must be supplied, including `api_key` for `semantic_recall_set_api_key` (send an explicit empty string to clear). `snapshot_revisions` returns counters without installing a snapshot. The webview receives `project_mode_schema` as a result-only reply. Mode validation and preview always include `errors` and `warnings` arrays.
 

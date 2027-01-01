@@ -205,9 +205,11 @@ export const IPC_CONTRACT = {
   }, "snapshot", mode),
 
   create_markdown_file: command("Project", { ...projectScope, case_id: "string", title: "?string" }, "created", graph),
-  switch_project: command("Global", { project_id: "string" }, "snapshot", project),
+  switch_project: command("Global", { project_id: "string", inspection_revision: "?string" }, "snapshot", project),
   inspect_project_directory: command("Read", { path: "string" }, "inspection", []),
-  open_or_init_project_directory: command("Global", { path: "string", name: "?string", mode: "?string", description: "?string" }, "snapshot", project),
+  open_or_init_project_directory: command("Global", {
+    path: "string", name: "?string", mode: "?string", description: "?string", inspection_revision: "?string",
+  }, "snapshot", project),
   relocate_project_directory: command("Global", { project_id: "string", new_path: "string", reopen: "?boolean" }, "snapshot", project),
   remove_project_from_registry: command("Global", { project_id: "string" }, "snapshot", project),
   distill_principle: command("Project", {

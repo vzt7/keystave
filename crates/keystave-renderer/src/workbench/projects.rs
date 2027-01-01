@@ -6,11 +6,11 @@ use anyhow::{bail, Result};
 use keystave_core::{
     is_initialized_vault_dir,
     projects::{
-        project_identity_matches, relocate_registered_project, reopen, resolve_registered_project,
+        open_relocated_project, project_identity_matches, reopen, resolve_registered_project,
     },
-    read_project_summary, read_registered_projects_in_home, remove_project_from_home,
-    sanitize_project_slug as sanitize_slug, scan_source_tree, write_mcp_tray_config_in_home,
-    ModeSchema, Vault,
+    read_project_summary, read_registered_projects_in_home, relocate_project_in_home,
+    remove_project_from_home, sanitize_project_slug as sanitize_slug, scan_source_tree,
+    write_mcp_tray_config_in_home, ModeSchema, SceneLayout, Vault,
 };
 
 use super::helpers::{
@@ -40,6 +40,9 @@ impl WorkbenchController {
         }
         let exists = resolved.exists();
         let is_dir = resolved.is_dir();
+        let inspection_revision = is_dir
+            .then(|| reopen::inspection_revision(&resolved))
+            .transpose()?;
         let resolved_str = resolved.to_string_lossy().into_owned();
         let (already_registered_project_id, relocate_project_id) =
             match reopen::inspect(&self.home_dir, &resolved)? {
@@ -70,6 +73,7 @@ impl WorkbenchController {
 
         Ok(ProjectDirectoryInspection {
             path: resolved_str,
+            inspection_revision,
             exists,
             is_dir,
             already_registered_project_id,
@@ -204,6 +208,15 @@ impl WorkbenchController {
         mut next_vault: Vault,
     ) -> Result<WorkbenchHudSnapshot> {
         let next_scene = next_vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.activate_prepared_vault(project_id, next_vault, next_scene)
+    }
+
+    fn activate_prepared_vault(
+        &mut self,
+        project_id: String,
+        next_vault: Vault,
+        next_scene: SceneLayout,
+    ) -> Result<WorkbenchHudSnapshot> {
         let default_file = default_active_file(&next_vault);
 
         self.active_project_id = project_id;
@@ -229,6 +242,14 @@ impl WorkbenchController {
     /// IPC 11: Switches the active Project in `projects.json` and reloads its Vault and SceneLayout.
     /// Never creates a ghost directory when a project's folder was moved or deleted (`path_missing`).
     pub fn switch_project(&mut self, project_id: &str) -> Result<WorkbenchHudSnapshot> {
+        self.switch_selected_project(project_id, None)
+    }
+
+    pub fn switch_selected_project(
+        &mut self,
+        project_id: &str,
+        inspection_revision: Option<&str>,
+    ) -> Result<WorkbenchHudSnapshot> {
         let trimmed = project_id.trim();
         if trimmed.is_empty() {
             bail!("project_id cannot be empty");
@@ -236,6 +257,7 @@ impl WorkbenchController {
         let Some(target_root) = resolve_registered_project(&self.home_dir, trimmed) else {
             bail!("Project `{trimmed}` is missing, moved or no longer matches its registration. Reopen or relocate the project.");
         };
+        reopen::verify_inspection(&target_root, inspection_revision)?;
         let mut next_vault = Vault::open(&target_root)?;
         next_vault.sync_all()?;
         self.activate_opened_vault(trimmed.to_string(), next_vault)
@@ -261,11 +283,18 @@ impl WorkbenchController {
         if is_forbidden_ks_config_dir(&self.home_dir, &resolved) {
             bail!("Cannot relocate a project to a Keystave configuration folder");
         }
-        let summary =
-            relocate_registered_project(&self.home_dir, project_id.trim(), &resolved, reopen)?;
-        if reopen || self.active_project_id == summary.project_id || self.vault.is_none() {
-            return self.switch_project(&summary.project_id);
+        let id = project_id.trim();
+        if reopen || self.active_project_id == id || self.vault.is_none() {
+            let (vault, scene) = open_relocated_project(
+                &self.home_dir,
+                id,
+                &resolved,
+                reopen,
+                self.show_what_if_overlay,
+            )?;
+            return self.activate_prepared_vault(id.to_owned(), vault, scene);
         }
+        relocate_project_in_home(&self.home_dir, id, &resolved)?;
         self.revisions.config += 1;
         self.revisions.files += 1;
         self.revisions.tray += 1;

@@ -1338,7 +1338,8 @@ impl TauriHostBridge {
                 let p: ipc_payloads::SwitchProjectPayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let project_id = p.project_id.as_str();
-                let snap = wb.switch_project(project_id)?;
+                let snap =
+                    wb.switch_selected_project(project_id, p.inspection_revision.as_deref())?;
                 Ok(serde_json::to_value(snap)?)
             }
             "inspect_project_directory" => {
@@ -1356,6 +1357,10 @@ impl TauriHostBridge {
                 let p: ipc_payloads::OpenOrInitProjectDirectoryPayload =
                     ipc_payloads::parse_payload(command, payload)?;
                 let path_str = p.path.as_str();
+                keystave_core::projects::reopen::verify_inspection(
+                    Path::new(path_str),
+                    p.inspection_revision.as_deref(),
+                )?;
                 let snap = wb.open_or_init_project_directory(
                     Path::new(path_str),
                     p.name.as_deref(),

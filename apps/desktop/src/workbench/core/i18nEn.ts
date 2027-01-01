@@ -1297,6 +1297,7 @@ export const I18N_EN: Record<string, string> = {
   "modal.projFolderEmptyHint": "Choose a local folder…",
   "modal.projChecking": "Checking folder…",
   "modal.projInspectFailed": "Could not inspect this folder. Select it again.",
+  "modal.projFolderChanged": "This folder changed or is unavailable. Select it again.",
   "modal.discardDocDraft": "Discard draft",
   "modal.docDraftKept": "Draft kept until you quit the app",
   "modal.projPickRequiredToast": "Please select a local project folder first",

@@ -138,6 +138,7 @@ ipc_contract! {
     } => created [scene, files, mutations];
     Global switch_project SwitchProjectPayload {
         project_id: String,
+        inspection_revision: Option<String>,
     } => snapshot [scene, files, mutations, config, tray];
     Read inspect_project_directory InspectProjectDirectoryPayload {
         path: String,
@@ -147,6 +148,7 @@ ipc_contract! {
         name: Option<String>,
         mode: Option<String>,
         description: Option<String>,
+        inspection_revision: Option<String>,
     } => snapshot [scene, files, mutations, config, tray];
     Global relocate_project_directory RelocateProjectDirectoryPayload {
         project_id: String,

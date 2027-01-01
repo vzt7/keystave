@@ -495,6 +495,63 @@ fn selecting_a_registered_legacy_directory_recovers_only_its_missing_identity() 
 }
 
 #[test]
+fn failed_relocation_does_not_claim_a_broken_copy_or_change_the_active_project() {
+    // Direct picker, manual relocation from onboarding, and the manual
+    // picker while another project stays active all share the same checks.
+    for (reopen, has_other) in [(true, true), (false, false), (false, true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("host");
+        let old = tmp.path().join("original");
+        let moved = tmp.path().join("moved");
+        let broken = tmp.path().join("backup");
+        let metadata = ".keystave/project.json";
+        Vault::init_bare(&old).unwrap();
+        let id = keystave_core::register_project_in_home(&home, &old)
+            .unwrap()
+            .project_id;
+        fs::rename(&old, &moved).unwrap();
+        Vault::init_bare(&broken).unwrap();
+        fs::copy(moved.join(metadata), broken.join(metadata)).unwrap();
+        let initial = has_other.then(|| Vault::init_bare(tmp.path().join("other")).unwrap());
+        let mut wb = WorkbenchController::new_with_home(home.clone(), initial, 640, 360).unwrap();
+        let active = wb.active_project_id.clone();
+        let registry = home.join("projects.json");
+        let tray = home.join("tray-config.json");
+        let before = fs::read(&registry).unwrap();
+        let selection = fs::read(&tray).ok();
+        let original = fs::read(moved.join(metadata)).unwrap();
+        let config = broken.join(".keystave/config.toml");
+        let valid = fs::read(&config).unwrap();
+        fs::write(&config, "[incomplete").unwrap();
+        for phase in ["open", "sync"] {
+            if phase == "sync" {
+                fs::write(&config, &valid).unwrap();
+                fs::write(broken.join(".keystave/cases/invalid.md"), [0xff]).unwrap();
+            }
+            assert!(wb.relocate_selected_project(&id, &broken, reopen).is_err());
+            assert_eq!(wb.active_project_id, active);
+            assert_eq!(fs::read(&registry).unwrap(), before);
+            assert_eq!(fs::read(&tray).ok(), selection);
+            assert_eq!(fs::read(broken.join(metadata)).unwrap(), original);
+        }
+        let pick = wb.inspect_project_directory(&moved).unwrap();
+        assert_eq!(pick.relocate_project_id.as_ref(), Some(&id));
+        let snap = wb.relocate_selected_project(&id, &moved, reopen).unwrap();
+        if reopen || !has_other {
+            assert_eq!(snap.active_project_id, id);
+            assert_eq!(
+                Path::new(&snap.active_project_root),
+                moved.canonicalize().unwrap()
+            );
+        } else {
+            assert_eq!(snap.active_project_id, active);
+            assert_eq!(wb.switch_project(&id).unwrap().active_project_id, id);
+        }
+        assert_eq!(fs::read(moved.join(metadata)).unwrap(), original);
+    }
+}
+
+#[test]
 fn moved_directory_submit_rechecks_a_restored_original_and_preserves_copy_semantics() {
     let ws = tempfile::tempdir().unwrap();
     let home = ws.path().join("host");

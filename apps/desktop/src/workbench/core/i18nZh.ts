@@ -1296,6 +1296,7 @@ export const I18N_ZH: Record<string, string> = {
   "modal.projFolderEmptyHint": "点击选择目录…",
   "modal.projChecking": "正在检查目录…",
   "modal.projInspectFailed": "无法检查目录，请重新选择",
+  "modal.projFolderChanged": "所选目录已变更或不可用，请重新选择。",
   "modal.discardDocDraft": "丢弃草稿",
   "modal.docDraftKept": "草稿已暂存，关闭应用后清除",
   "modal.projPickRequiredToast": "请先选择项目绑定的本地目录",

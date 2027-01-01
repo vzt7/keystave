@@ -59,6 +59,8 @@ pub struct VaultFileEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectDirectoryInspection {
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_revision: Option<String>,
     pub exists: bool,
     pub is_dir: bool,
     pub already_registered_project_id: Option<String>,

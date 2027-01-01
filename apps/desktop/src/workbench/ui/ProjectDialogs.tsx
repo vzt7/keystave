@@ -26,7 +26,7 @@ import type {
 } from "../core/types.ts";
 import { stopTimelinePlayback } from "../dock/timeline.ts";
 import { setRightPanelView, setStageMode } from "../drawer/rightDrawer.ts";
-import { pickDirectoryForCreateProjectModal, switchToRegisteredProject } from "../project/createProjectModal.ts";
+import { pickDirectoryForCreateProjectModal, showProjectOpenError, switchToRegisteredProject } from "../project/createProjectModal.ts";
 import {
   HUMANISTIC_PROJECT_MODES,
   type ProjectThemeTabId,
@@ -258,7 +258,7 @@ export function CreateProjectDialog() {
         const regId = inspection.already_registered_project_id;
         const existingEntry = snap?.projects?.find((p) => p.project_id === regId);
         stopTimelinePlayback();
-        if (!(await switchToRegisteredProject(regId))) return;
+        if (!(await switchToRegisteredProject(regId, inspection.inspection_revision))) return;
         wb.showAllWhatIfBranches = false;
         wb.pendingProjectDirectoryInspection = null;
         dialogStore.getState().closeCreateProject();
@@ -275,9 +275,12 @@ export function CreateProjectDialog() {
               new_path: inspection.path,
               reopen: true,
             })
-          : await callIpcResult("open_or_init_project_directory", { path: inspection.path });
+          : await callIpcResult("open_or_init_project_directory", {
+              path: inspection.path,
+              inspection_revision: inspection.inspection_revision,
+            });
         if (openRes.error) {
-          showToast(openRes.error, "ERROR");
+          showProjectOpenError(openRes.error);
           return;
         }
         wb.showAllWhatIfBranches = false;
@@ -297,12 +300,13 @@ export function CreateProjectDialog() {
 
       const { error } = await callIpcResult("open_or_init_project_directory", {
         path: targetPath,
+        inspection_revision: inspection?.inspection_revision,
         name: resolvedName,
         mode: resolvedMode,
         description: resolvedDesc,
       });
       if (error) {
-        showToast(error, "ERROR");
+        showProjectOpenError(error);
         return;
       }
 
@@ -313,7 +317,7 @@ export function CreateProjectDialog() {
       setStageMode("preview");
       showToast(resolvedName, "NEW PROJECT");
     } catch (error) {
-      showToast(String(error), "ERROR");
+      showProjectOpenError(error);
     } finally {
       setSubmitting(false);
     }

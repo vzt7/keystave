@@ -685,7 +685,7 @@ test.each([false, true])("explicit picker submit repairs a legacy path or reopen
     if (args.command === "inspect_project_directory") {
       return {
         snapshot_omitted: true,
-        result: { path, has_keystave_dir: true, already_registered_project_id: null,
+        result: { path, inspection_revision: "checked", has_keystave_dir: true, already_registered_project_id: null,
           relocate_project_id: moved ? "old-id" : null, suggested_name: "Notes" },
       };
     }
@@ -719,8 +719,40 @@ test.each([false, true])("explicit picker submit repairs a legacy path or reopen
   await act(async () => { fireEvent.submit(document.getElementById("create-project-form")!); });
   expect(calls).toEqual(moved
     ? [relocate, relocate]
-    : [["open_or_init_project_directory", { path }]]);
+    : [["open_or_init_project_directory", { path, inspection_revision: "checked" }]]);
   expect(isModalOpen()).toBe(false);
+});
+
+test.each(["new", "registered"])("only submits the checked %s folder and keeps a rejected selection open", async (kind) => {
+  const writes: unknown[] = [];
+  let valid = false;
+  const invoke = async (cmd: string, args: {command: string; payload: unknown}) => {
+    if (cmd === "pick_project_directory") return "/chosen";
+    if (args.command === "inspect_project_directory") {
+      return { snapshot_omitted: true, result: {
+        path: "/chosen", exists: true, is_dir: valid, suggested_name: "Test", existing_source_count: 0,
+        inspection_revision: "picked", already_registered_project_id: kind === "registered" ? "reg" : null,
+      } };
+    }
+    if (["open_or_init_project_directory", "switch_project"].includes(args.command)) {
+      writes.push([args.command, args.payload]);
+      throw new Error("Project folder changed. Select the folder again.");
+    }
+    return { snapshot_omitted: true };
+  };
+  Object.assign(window, { __TAURI_INTERNALS__: { invoke }, __TAURI__: { core: { invoke } } });
+  act(() => openCreateProjectModal());
+  const pick = () => act(async () => { fireEvent.click(document.getElementById("new-proj-repick-btn")!); });
+  await pick();
+  expect((document.getElementById("create-project-submit-btn") as HTMLButtonElement).disabled).toBe(true);
+  valid = true;
+  await pick();
+  await act(async () => { fireEvent.submit(document.getElementById("create-project-form")!); });
+  expect(writes).toEqual(kind === "registered"
+    ? [["switch_project", { project_id: "reg", inspection_revision: "picked" }]]
+    : [["open_or_init_project_directory", expect.objectContaining({ path: "/chosen", inspection_revision: "picked" })]]);
+  expect(isModalOpen()).toBe(true);
+  expect(document.getElementById("new-proj-path-display")?.textContent).toBe("/chosen");
 });
 
 test("folder checks retire the previous target immediately, preserve manual fields and ignore stale results", async () => {

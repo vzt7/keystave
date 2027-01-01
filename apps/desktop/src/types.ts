@@ -264,6 +264,7 @@ export interface AgentEnvironmentProbe {
 
 export interface ProjectDirectoryInspection {
   path: string;
+  inspection_revision?: string;
   exists: boolean;
   is_dir: boolean;
   has_keystave_dir: boolean;

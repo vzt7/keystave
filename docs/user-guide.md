@@ -112,7 +112,7 @@ When a note changes in a way that conflicts with an earlier decision, Auto-extra
 
 **Opening an older app.** If another copy of Keystave upgrades your project, the open window switches to read-only. Keep a copy of any unsaved drafts. Update Keystave and reopen the project before editing it. Settings for an incompatible plugin file stay temporary. If an active directory has moved, open its new location before using Undo. In the CLI, `keystave undo --vault /path/to/project` targets that directory explicitly.
 
-**Moving a project.** Select its new folder and choose **Relocate and Open** to keep the same project ID. You can also select the unavailable project in the picker and choose **Relocate Folder…**. This works even if another project now occupies the old location.
+**Moving a project.** Select its new folder and choose **Relocate and Open** to keep the same project ID. You can also select the unavailable project in the picker and choose **Relocate Folder…**. This works even if another project now occupies the old location. If the selected folder changes before you confirm, select it again. A failed check leaves the original registration in place.
 
 **Reopening a legacy project.** If an older project lacks an ID, select its original folder again in the project picker. Keystave can restore the registered ID when the existing project files are compatible. If the folder belongs to a different project, check its location before proceeding.
 

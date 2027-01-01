@@ -136,6 +136,12 @@ fn manual_relocation_recovers_legacy_metadata_but_rejects_an_unrelated_id() {
         assert_eq!(fs::read(&registry).unwrap(), before);
     }
     fs::write(&file, r#"{"extension":7}"#).unwrap();
+    let broken = moved.join(".keystave/cases/broken.md");
+    fs::write(&broken, [0xff]).unwrap();
+    assert!(projects::relocate_project_in_home(&home, &id, &moved).is_err());
+    assert_eq!(fs::read(&registry).unwrap(), before);
+    assert_eq!(fs::read_to_string(&file).unwrap(), r#"{"extension":7}"#);
+    fs::remove_file(broken).unwrap();
     let restored = projects::relocate_project_in_home(&home, &id, &moved).unwrap();
     let metadata: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
     assert_eq!(restored.project_id, id);

@@ -50,6 +50,52 @@ pub fn inspect(home: &Path, root: &Path) -> Result<DirectoryRegistration> {
     selected(&registry::read_strict(home)?, root, Selection::Inspect)
 }
 
+/// Bind a pick to its canonical location and project identity. Ordinary edits
+/// and index rebuilds between selection and confirmation are immaterial.
+pub fn inspection_revision(root: &Path) -> Result<String> {
+    let path = fs::canonicalize(root)?;
+    let dir = path.metadata()?;
+    ensure!(dir.is_dir(), "Select a project folder.");
+    let initialized = is_initialized_vault_dir(&path);
+    let id = if initialized {
+        stored_id(&metadata(&path)?)?
+    } else {
+        None
+    };
+    let mut revision = blake3::Hasher::new();
+    revision.update(&serde_json::to_vec(&(&path, initialized, &id))?);
+    if id.is_none() {
+        // Fresh and pre-ID directories have no durable project ID to compare.
+        let dir = if initialized {
+            path.join(".keystave").metadata()?
+        } else {
+            dir
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            revision.update(&dir.dev().to_le_bytes());
+            revision.update(&dir.ino().to_le_bytes());
+        }
+        #[cfg(not(unix))]
+        if let Ok(created) = dir.created() {
+            revision.update(&serde_json::to_vec(&created)?);
+        }
+    }
+    Ok(revision.finalize().to_hex().to_string())
+}
+
+/// Non-picker callers may still initialize a path that does not exist yet.
+pub fn verify_inspection(root: &Path, expected: Option<&str>) -> Result<()> {
+    if let Some(expected) = expected {
+        ensure!(
+            inspection_revision(root).is_ok_and(|current| current == expected),
+            "Project folder changed. Select the folder again."
+        );
+    }
+    Ok(())
+}
+
 /// Only an intact registration can be opened by ID. An old directory with
 /// missing identity follows the existing-project path in the picker.
 pub fn switchable_id(home: &Path, root: &Path) -> Result<Option<String>> {
@@ -158,7 +204,7 @@ pub(super) fn check_relocation(
     row: &RegisteredProjectEntry,
     root: &Path,
     reopen: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let previous = Path::new(&row.path);
     ensure!(
         !project_identity_matches(previous, &row.project_id) || fs::canonicalize(previous)? == root,
@@ -166,15 +212,26 @@ pub(super) fn check_relocation(
     );
     // A project picked by its matching ID cannot turn into an anonymous
     // legacy folder between inspection and the user's confirmation.
-    registered(
+    let id = registered(
         row,
         root,
         if reopen {
             Selection::Implicit
         } else {
-            Selection::Repair
+            Selection::Inspect
         },
     )?;
+    Ok(id.is_some())
+}
+
+pub(super) fn finish_relocation(
+    row: &RegisteredProjectEntry,
+    root: &Path,
+    identified: bool,
+) -> Result<()> {
+    if !check_relocation(row, root, identified)? {
+        registered(row, root, Selection::Repair)?;
+    }
     Ok(())
 }
 

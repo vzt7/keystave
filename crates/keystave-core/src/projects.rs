@@ -172,6 +172,31 @@ pub fn relocate_registered_project(
     new_root: &Path,
     reopen: bool,
 ) -> Result<ProjectSummary> {
+    relocate_with(ks_home, project_id, new_root, reopen, |_| Ok(())).map(|(summary, _, _)| summary)
+}
+
+/// Prepare the exact vault and scene the desktop will install. A failed
+/// open, sync or layout must leave the old registration available for retry.
+pub fn open_relocated_project(
+    ks_home: &Path,
+    project_id: &str,
+    new_root: &Path,
+    reopen: bool,
+    show_what_if_overlay: bool,
+) -> Result<(Vault, crate::SceneLayout)> {
+    relocate_with(ks_home, project_id, new_root, reopen, |vault| {
+        Ok(vault.compute_layout(show_what_if_overlay, true)?)
+    })
+    .map(|(_, vault, scene)| (vault, scene))
+}
+
+fn relocate_with<T>(
+    ks_home: &Path,
+    project_id: &str,
+    new_root: &Path,
+    reopen: bool,
+    prepare: impl FnOnce(&mut Vault) -> Result<T>,
+) -> Result<(ProjectSummary, Vault, T)> {
     require_initialized_project(new_root)?;
     let canon_str = canonical_path_string(new_root);
     let canon_path = PathBuf::from(&canon_str);
@@ -190,13 +215,43 @@ pub fn relocate_registered_project(
             canon_path.display()
         );
     }
-    reopen::check_relocation(&entries[idx], &canon_path, reopen)?;
+    let identified = reopen::check_relocation(&entries[idx], &canon_path, reopen)?;
+    let revision = reopen::inspection_revision(&canon_path)?;
     let fallback_name = if entries[idx].name.is_empty() {
         project_id.to_string()
     } else {
         entries[idx].name.clone()
     };
-    let mut summary = read_project_summary(&canon_path, project_id, &fallback_name);
+    // Display summaries tolerate unreadable projects. Relocation must fail
+    // before publication, even when another project will remain active.
+    let mut vault = Vault::open(&canon_path)?;
+    // Pre-ID recovery fills an absent mode from the registry. Use that
+    // fallback for replay without writing project.json until replay succeeds.
+    let previous_mode = vault.config.vault.default_mode.clone();
+    if !identified
+        && !entries[idx].mode.trim().is_empty()
+        && read_project_metadata(&canon_path).get("mode").is_none()
+    {
+        vault
+            .config
+            .vault
+            .default_mode
+            .clone_from(&entries[idx].mode);
+    }
+    vault.sync_all()?;
+    let overview = vault.overview()?;
+    let prepared = prepare(&mut vault)?;
+    vault.config.vault.default_mode = previous_mode;
+    // The filesystem can change during replay despite the registry lock.
+    reopen::verify_inspection(&canon_path, Some(&revision))?;
+    reopen::finish_relocation(&entries[idx], &canon_path, identified)?;
+    let mut summary = project_summary(
+        &canon_path,
+        project_id,
+        &fallback_name,
+        Some((&canon_str, &overview)),
+        Listing::Display,
+    );
     summary.project_id = project_id.to_string();
     summary.root_path = canon_str.clone();
     summary.path_missing = false;
@@ -206,7 +261,7 @@ pub fn relocate_registered_project(
     entries[idx].mode = summary.mode.clone();
     entries[idx].description = summary.description.clone();
     registry.save()?;
-    Ok(summary)
+    Ok((summary, vault, prepared))
 }
 
 /// Removes `project_id` from `<ks_home>/projects.json` without deleting any files on disk.
@@ -395,20 +450,20 @@ fn project_summary(
     };
     let active = current
         .and_then(|(root, overview)| (!path_missing && root_path == root).then_some(overview));
-    // Opening a vault can initialize or migrate its index. Folder inspection
-    // cannot authorize that for a legacy project without an identity.
+    // Browsing projects and cancelling a picker must not initialize or migrate
+    // an index. Reuse the active projection or read existing compatible counts.
     let identified = metadata["project_id"]
         .as_str()
         .is_some_and(|id| !id.trim().is_empty());
     let loaded = if identified && !path_missing && active.is_none() {
         match listing {
-            Listing::Display => Vault::open(project_root).and_then(|v| v.overview()).ok(),
-            // MCP discovery cannot initialize or migrate an unrelated index.
             // Recall and prefetch only need identities, not project counts.
             Listing::Verified => None,
-            Listing::Overview { .. } => Vault::open_compatible_graph_read_only(project_root)
-                .and_then(|db| db.overview())
-                .ok(),
+            Listing::Display | Listing::Overview { .. } => {
+                Vault::open_compatible_graph_read_only(project_root)
+                    .and_then(|db| db.overview())
+                    .ok()
+            }
         }
     } else {
         None

@@ -12,14 +12,22 @@ import { configureCustomSelect } from "../toolbar/customSelect.ts";
 
 export const PROJECT_SELECT_SEARCH_THRESHOLD = 8;
 
+export function showProjectOpenError(error: unknown): void {
+  const message = String(error);
+  showToast(message.includes("Project folder changed. Select the folder again.")
+    ? t("modal.projFolderChanged") : message, "ERROR");
+}
+
 /** The host can attach the previous project snapshot to a switch error. */
-export async function switchToRegisteredProject(projectId: string): Promise<boolean> {
+export async function switchToRegisteredProject(projectId: string, inspectionRevision?: string): Promise<boolean> {
   try {
-    const { error, snapshot } = await callIpcResult("switch_project", { project_id: projectId });
-    if (error) showToast(error, "ERROR");
+    const { error, snapshot } = await callIpcResult("switch_project", {
+      project_id: projectId, inspection_revision: inspectionRevision,
+    });
+    if (error) showProjectOpenError(error);
     return !error && snapshot?.active_project_id === projectId;
   } catch (error) {
-    showToast(String(error), "ERROR");
+    showProjectOpenError(error);
     return false;
   }
 }
@@ -74,7 +82,9 @@ export async function pickDirectoryForCreateProjectModal(): Promise<void> {
   try {
     const { error, result } = await callIpcResult("inspect_project_directory", { path: picked });
     if (dialogStore.getState().createProject !== pending) return;
-    if (error || !result?.path) throw new Error(error || t("modal.projInspectFailed"));
+    if (error || !result?.path || result.exists === false || result.is_dir === false) {
+      throw new Error(error || t("modal.projInspectFailed"));
+    }
     applyInspectionToCreateProjectModal(result);
   } catch (error) {
     if (dialogStore.getState().createProject !== pending) return;

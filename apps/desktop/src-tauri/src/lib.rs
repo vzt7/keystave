@@ -2400,14 +2400,15 @@ fn resolve_startup_vault_for_home(
 
     // Starting the workbench persists its selection. Never silently replace an
     // offline active registration with an unrelated project on the next launch.
-    if keystave_core::read_mcp_tray_config_in_home(home_dir)
-        .1
-        .is_some()
-    {
-        return Ok(
-            keystave_core::projects::resolve_registered_active_project(home_dir)
-                .and_then(|root| Vault::open(root).ok()),
-        );
+    match keystave_core::projects::try_read_mcp_tray_config_in_home(home_dir) {
+        Err(_) => return Ok(None),
+        Ok((_, Some(id), ..)) => {
+            return Ok(
+                keystave_core::projects::resolve_registered_project(home_dir, &id)
+                    .and_then(|root| Vault::open(root).ok()),
+            );
+        }
+        Ok((_, None, ..)) => {}
     }
 
     if keystave_core::resolve_keystave_home_dir().as_deref() == Some(home_dir) {

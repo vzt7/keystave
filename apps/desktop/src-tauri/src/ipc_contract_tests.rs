@@ -1517,6 +1517,29 @@ fn check_format_transitions(external_change: bool) {
 }
 
 #[test]
+fn desktop_waits_for_a_complete_selection_before_mounting_on_restart() {
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("home");
+    let project = temp.path().join("A");
+    keystave_core::Vault::init_bare(&project).unwrap();
+    let id = keystave_core::register_project_in_home(&home, &project)
+        .unwrap()
+        .project_id;
+    let tray = home.join("tray-config.json");
+    let invalid = json!({"active_project_id":id,"mcp_project_scope":{"version":2}}).to_string();
+    fs::write(&tray, &invalid).unwrap();
+    let bridge = TauriHostBridge::open_workspace(home.clone(), None, 640, 360).unwrap();
+    assert!(bridge
+        .with_controller(|wb| Ok(wb.active_project_root().is_none()))
+        .unwrap());
+    assert!(keystave_core::projects::resolve_registered_active_project(&home).is_none());
+    assert_eq!(fs::read_to_string(&tray).unwrap(), invalid);
+    fs::write(&tray, json!({"active_project_id":id}).to_string()).unwrap();
+    let state = bridge.with_controller(|wb| wb.snapshot_state()).unwrap();
+    assert_eq!(state.active_project_id, id);
+}
+
+#[test]
 fn desktop_restart_never_reselects_an_unrelated_project_for_cli_or_mcp() {
     let temp = TempDir::new().unwrap();
     let home = temp.path().join("home");

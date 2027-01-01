@@ -77,9 +77,7 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - Skip inline paths under `docs/plans/` and `target/project-e2e/` on CI. Check links.
 
 ### [PIT-45] Undefined `_anon.*.llvm.*` symbols
-- ThinLTO can reuse stale symbols.
-- **Rule**: Keep `lto = "off"` on `[profile.dev]` and `[profile.test]` in `Cargo.toml` whenever `opt-level >= 1` ([system-and-host.md](../arch/system-and-host.md)).
-- **Guard**: `workbench.test.ts` "Cargo dev and test profiles disable intra-crate ThinLTO (PIT-45)".
+- ThinLTO can reuse stale symbols. Keep `lto = "off"` for dev and test in `Cargo.toml` when `opt-level >= 1` ([host](../arch/system-and-host.md), `workbench.test.ts`).
 
 ### [PIT-02] HUD tests use stale markup
 - Assert the actual shell or migrated component. Share snapshot models with the [runtime](../standards/frontend-and-canvas.md). Guarded by `workbench.test.ts`.
@@ -91,9 +89,7 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 - OS arrows ignore padding. Use `appearance: none`, an SVG chevron inset 10px and 28–34px right padding. Enhance with `.ks-custom-select` ([DESIGN.md](../../DESIGN.md)). No automated guard.
 
 ### [PIT-05] A path shown without its project, or IPC given a project-prefixed path
-- The same path can name files in different projects.
-- Use `vaultPathLabel(activeProjectDisplayLabel(wb.SNAP), relPath)` for [previews, tab tooltips and `data-scoped-path`](../modules/workbench-and-editor.md). [IPC](../arch/storage-and-bitemporal.md) takes bare `rel_path` from `data-rel-path`.
-- **Guard**: `workbench.test.ts` "Sidebar local directory filter pills and zero-indent flat file list (Option C)".
+- Use `vaultPathLabel(activeProjectDisplayLabel(wb.SNAP), relPath)` for [previews, tab tooltips and `data-scoped-path`](../modules/workbench-and-editor.md). [IPC](../arch/storage-and-bitemporal.md) takes bare `rel_path` from `data-rel-path`. See `workbench.test.ts`.
 
 ### [PIT-07] A shadow jumps instead of fading
 - **Cause**: CSS cannot interpolate incompatible shadow lists.
@@ -488,3 +484,6 @@ Keep IDs stable. Track unguarded constraints in [watchlist.md](watchlist.md).
 
 ### [PIT-130] Editor changes restyle the whole page
 - Scope toast placement to the portal. Guarded by `reactHouseRules.test.ts`.
+
+### [PIT-131] Unreadable tray settings redirect MCP
+- Require a complete selection before routing. See `agentic_mcp_e2e.rs` and `semantic_recall.rs`.

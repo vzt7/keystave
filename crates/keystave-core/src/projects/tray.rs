@@ -37,15 +37,13 @@ fn fields(doc: &Value) -> (String, Option<String>, String, bool) {
     )
 }
 
+/// Best-effort display values only. Routing must distinguish a missing file
+/// (legacy defaults) from an unreadable selection.
 pub fn read_mcp_tray_config_in_home(ks_home: &Path) -> (String, Option<String>, String, bool) {
-    let doc = fs::read(ks_home.join("tray-config.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    fields(&doc)
+    try_read_mcp_tray_config_in_home(ks_home).unwrap_or_else(|_| fields(&Value::Null))
 }
 
-/// Polls must not apply only the readable half of a partial or future file.
+/// Selection, polling and MCP must agree on the entire document.
 pub fn try_read_mcp_tray_config_in_home(
     home: &Path,
 ) -> Result<(String, Option<String>, String, bool)> {
@@ -59,7 +57,7 @@ fn document(path: &Path) -> Result<Value> {
             "active_project_id": "", "mcp_project_scope": "all",
             "tray_icon_status_mode": "none", "tray_menu_show_status": false,
         }),
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(e).context("Cannot read tray-config.json"),
     };
     ensure!(
         doc.is_object()

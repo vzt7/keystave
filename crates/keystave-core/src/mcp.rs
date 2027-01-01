@@ -23,7 +23,7 @@ use crate::mcp_confirm::{
     elicitation_approved, is_write_tool, legacy_confirm_refusal, sign_request_state,
     verify_request_state, McpPermission, CONFIRM_INPUT_KEY,
 };
-use crate::projects::verified_projects_in_home;
+use crate::projects::{try_read_mcp_tray_config_in_home, verified_projects_in_home};
 use crate::{
     BranchWhatIfRequest, InvalidateRequest, ProjectSummary, RecallRequest, RecallResponse,
     SourceRecallHit, UpsertCaseRequest, Vault,
@@ -236,11 +236,13 @@ pub fn run_mcp_stdio_optional(explicit_vault: Option<&Path>) -> Result<()> {
     let mount = |request: Option<&Value>| -> Result<Option<(Vault, Option<PathBuf>)>> {
         use crate::projects::{reopen, workspace_target, WorkspaceTarget};
         let home = resolve_keystave_home_dir();
-        let scope = home
-            .as_deref()
-            .map(read_mcp_tray_config_in_home)
-            .map(|(scope, ..)| scope)
-            .unwrap_or_else(|| "all".to_string());
+        let scope = match home.as_deref().map(try_read_mcp_tray_config_in_home) {
+            Some(Ok((scope, ..))) => scope,
+            // Keep discovery available. Each request can retry the mount
+            // after repair, without first adopting the enclosing project.
+            Some(Err(_)) => return Ok(None),
+            None => "all".to_string(),
+        };
         // A pin must never initialize or select the enclosing project. Local
         // CLI targets still validate eagerly, even without a first request.
         let target = if scope == "all" {
@@ -967,7 +969,10 @@ fn unknown_project(home: &Path, standalone: Option<&Path>, id: &str) -> anyhow::
 // A failed first request should identify its target just like a later call
 // in a session where another project has already mounted successfully.
 fn unavailable_tool_target(home: &Path, args: &Value) -> Value {
-    let (scope, ..) = read_mcp_tray_config_in_home(home);
+    let (scope, ..) = match try_read_mcp_tray_config_in_home(home) {
+        Ok(config) => config,
+        Err(err) => return tool_error(format!("Error: {err}")),
+    };
     let error = if scope != "all" {
         pinned_mcp_target(home, &scope, args).err()
     } else {
@@ -1210,10 +1215,13 @@ pub fn handle_workspace_rpc_message(
     // workbench. Explicitly bound webview writes still need their own vault.
     let mut bootstrap =
         if vault.is_none() && !opts.pin_writes_to_vault && message_may_need_vault(payload) {
-            let (scope, active, ..) = read_mcp_tray_config_in_home(home);
-            mount_workspace_target(home, &scope, payload, || {
-                crate::projects::resolve_registered_project(home, &active?)
-            })
+            try_read_mcp_tray_config_in_home(home)
+                .ok()
+                .and_then(|(scope, active, ..)| {
+                    mount_workspace_target(home, &scope, payload, || {
+                        crate::projects::resolve_registered_project(home, &active?)
+                    })
+                })
         } else {
             None
         };
@@ -1909,7 +1917,7 @@ impl WriteTarget {
             return Self::mounted(mount.vault);
         }
         let home = mount.home();
-        let (scope, active, _, _) = read_mcp_tray_config_in_home(&home);
+        let (scope, active, _, _) = try_read_mcp_tray_config_in_home(&home)?;
         Self::resolve(mount, &home, &scope, active.as_deref(), args)
     }
 
@@ -2012,7 +2020,8 @@ fn dispatch_tool_call_with_channel_and_semantic(
             crate::projects::resolve_registered_project(&ks_home, id)
         }
     };
-    let (mcp_project_scope, persisted_active_pid, _, _) = read_mcp_tray_config_in_home(&ks_home);
+    let (mcp_project_scope, persisted_active_pid, _, _) =
+        try_read_mcp_tray_config_in_home(&ks_home)?;
     let current_active_pid = if mcp_project_scope != "all" {
         mcp_project_scope.clone()
     } else {

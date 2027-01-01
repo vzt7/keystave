@@ -669,6 +669,50 @@ fn stdio_explicit_target_is_available_without_adopting_it_as_the_default() {
 }
 
 #[test]
+fn stdio_waits_for_a_readable_tray_selection_on_startup_and_during_live_changes() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("profile");
+    let (a, active) = registered_project(&home, "A");
+    let (b, pin) = registered_project(&home, "B");
+    keystave_core::Vault::write_mcp_permission_to_ks_dir(&home, "allow_writes").unwrap();
+    let tray = home.join("tray-config.json");
+    let valid = json!({"active_project_id":active,"mcp_project_scope":pin,"future":42}).to_string();
+    let future = json!({"active_project_id":active,"mcp_project_scope":{"id":pin}}).to_string();
+    let read = |root: &Path| fs::read(root.join(".keystave/cases/getting-started.md")).unwrap();
+    let original = (read(&a), read(&b));
+    for explicit in [None, Some(a.as_path())] {
+        fs::write(&tray, &future).unwrap();
+        let mut agent = LiveMcpAgentSession::start(&home, explicit, json!({}));
+        for invalid in [&future, "{", r#"{"tray_menu_show_status":[]}"#] {
+            fs::write(&tray, invalid).unwrap();
+            let write = agent.call_tool("keystave_upsert", json!({
+                "case_id":"getting-started",
+                "nodes":[{"id":"unresolved","kind":"note","content":"requires a verified target"}]
+            }));
+            assert_eq!(write["result"]["isError"], true, "{write}");
+            assert_eq!((read(&a), read(&b)), original);
+            let view = agent.call_tool("keystave_overview", json!({"project_id":active}));
+            assert_eq!(view["result"]["isError"], true, "{view}");
+            assert!(view["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("tray-config.json"));
+            let prompt = agent.rpc("prompts/get", json!({"name":"onboard-sources"}));
+            assert_eq!(prompt["error"]["code"], -32602, "{prompt}");
+            assert_eq!(fs::read_to_string(&tray).unwrap(), invalid);
+            fs::write(&tray, &valid).unwrap();
+            let view = agent.call_tool("keystave_overview", json!({}));
+            assert_eq!(
+                view["result"]["structuredContent"]["active_project_id"], pin,
+                "{view}"
+            );
+            assert_eq!(fs::read_to_string(&tray).unwrap(), valid);
+        }
+        agent.close();
+    }
+}
+
+#[test]
 fn stdio_mounts_the_pin_independently_of_an_offline_active_project_at_startup_and_retry() {
     use keystave_core::{write_mcp_tray_config_in_home, Vault};
     let tmp = TempDir::new().unwrap();

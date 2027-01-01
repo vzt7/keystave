@@ -363,7 +363,7 @@ fn entry_present(path: &Path) -> std::io::Result<bool> {
 
 /// A missing, replaced or ambiguous registration cannot supply a default target.
 pub fn resolve_registered_active_project(home: &Path) -> Option<PathBuf> {
-    let (_, active, _, _) = read_mcp_tray_config_in_home(home);
+    let (_, active, _, _) = try_read_mcp_tray_config_in_home(home).ok()?;
     let id = active?;
     resolve_registered_project(home, &id)
 }

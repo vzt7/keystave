@@ -92,7 +92,10 @@ pub fn prefetch_mcp_recall_seeds(
         return (None, Vec::new());
     }
 
-    let (mcp_project_scope, active, ..) = projects::read_mcp_tray_config_in_home(ks_home);
+    let Ok((mcp_project_scope, active, ..)) = projects::try_read_mcp_tray_config_in_home(ks_home)
+    else {
+        return (None, Vec::new());
+    };
     let mut target_roots: Vec<PathBuf> = Vec::new();
     if let Some(arg_project_ids) =
         crate::mcp::cross_project_ids(&args).filter(|_| mcp_project_scope == "all")

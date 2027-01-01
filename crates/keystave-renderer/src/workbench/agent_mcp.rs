@@ -249,8 +249,8 @@ impl WorkbenchController {
     ) -> Result<Value> {
         // A live pin is independent of the desktop's selection. In particular,
         // a damaged or upgrading A must not block or be synced by a call to B.
-        let (scope, _, _, _) = keystave_core::read_mcp_tray_config_in_home(&self.home_dir);
-        let local = (scope == "all" || scope == self.active_project_id)
+        let local = keystave_core::projects::try_read_mcp_tray_config_in_home(&self.home_dir)
+            .is_ok_and(|(scope, ..)| scope == "all" || scope == self.active_project_id)
             && self
                 .active_project_root()
                 .is_some_and(|root| project_identity_matches(root, &self.active_project_id));
@@ -362,6 +362,39 @@ mod tests {
         let rpc = json!({"jsonrpc":"2.0", "id":1, "method":"tools/call",
             "params":{"name":name, "arguments":args}});
         wb.dispatch_builtin_mcp_rpc(rpc, None).unwrap().rpc_response["result"].clone()
+    }
+
+    #[test]
+    fn http_defers_project_dispatch_and_refresh_until_the_tray_is_readable() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("profile");
+        let root = temp.path().join("A");
+        let mut wb = WorkbenchController::new_with_home(
+            home.clone(),
+            Some(Vault::init(&root).unwrap()),
+            640,
+            360,
+        )
+        .unwrap();
+        let tray = home.join("tray-config.json");
+        let before = fs::read(&tray).unwrap();
+        let rpc = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+            "name":"keystave_overview","arguments":{}
+        }});
+        let invalid =
+            json!({"active_project_id":wb.active_project_id,"mcp_project_scope":["B"]}).to_string();
+        fs::write(&tray, &invalid).unwrap();
+        let reply = wb
+            .dispatch_http_mcp_rpc_with_refresh(rpc.clone(), None, |_| panic!("unresolved target"))
+            .unwrap();
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_eq!(fs::read_to_string(&tray).unwrap(), invalid);
+        fs::write(&tray, before).unwrap();
+        let reply = wb.dispatch_http_mcp_rpc(rpc, None).unwrap();
+        assert_eq!(
+            reply["result"]["structuredContent"]["active_project_id"],
+            wb.active_project_id
+        );
     }
 
     #[test]

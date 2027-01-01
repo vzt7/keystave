@@ -12,9 +12,9 @@ use serde_json::{json, Value};
 
 use crate::mode::NodeClass;
 use crate::projects::{
-    effective_ks_home_for_vault, is_initialized_vault_dir, read_mcp_tray_config_in_home,
-    resolve_project_root_in_home, resolve_registered_project, resolve_vault_project_id_from_root,
-    sanitize_project_slug,
+    effective_ks_home_for_vault, is_initialized_vault_dir, resolve_project_root_in_home,
+    resolve_registered_project, resolve_vault_project_id_from_root, sanitize_project_slug,
+    try_read_mcp_tray_config_in_home,
 };
 use crate::Vault;
 
@@ -179,7 +179,7 @@ fn collect_vault_context(
     };
     let req_pid = crate::mcp::named_project_id(arguments);
     let unavailable = || "The requested MCP project is unavailable.".to_string();
-    let (scope, active, ..) = read_mcp_tray_config_in_home(&home);
+    let (scope, active, ..) = try_read_mcp_tray_config_in_home(&home).map_err(|e| e.to_string())?;
     // Direct callers can supply a standalone vault, but once a registry
     // exists the same ID checks as tool dispatch apply to their prompts.
     let registered = workspace.is_some() || home.join("projects.json").try_exists().unwrap_or(true);

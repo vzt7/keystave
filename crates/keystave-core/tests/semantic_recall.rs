@@ -786,6 +786,18 @@ fn mcp_prefetch_shares_query_embeddings_but_keeps_project_results_separate() {
         let (seeds, background) = prefetch_mcp_recall_seeds(&home, Some(&mounted), conflict);
         assert!(seeds.is_none() && background.is_empty());
     }
+    let tray = home.join("tray-config.json");
+    let valid = fs::read(&tray).unwrap();
+    fs::write(
+        &tray,
+        json!({"active_project_id":projects[1],"mcp_project_scope":[]}).to_string(),
+    )
+    .unwrap();
+    for request in [&rpc, &implicit] {
+        let (seeds, background) = prefetch_mcp_recall_seeds(&home, Some(&mounted), request);
+        assert!(seeds.is_none() && background.is_empty());
+    }
+    fs::write(&tray, valid).unwrap();
     assert_eq!(server.embed_requests.load(Ordering::Relaxed), requests);
     keystave_core::write_mcp_tray_config_in_home(&home, "all", None, "none", false).unwrap();
     fs::write(

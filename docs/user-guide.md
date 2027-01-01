@@ -144,6 +144,8 @@ After an upgrade, repeated reports of the same verified incident can appear as o
 
 **Choosing an MCP project.** A pinned project stays available when a different desktop project goes offline. If the pinned folder goes offline, restore it or select another project. After removing the last registered project, select a project again before asking a connected client to write.
 
+If a project request reports an unreadable `tray-config.json`, Keystave pauses MCP project requests to avoid choosing the wrong folder. If another version wrote the file, use a compatible version to check the project selection. Once the settings are readable again, retry the request in the same session.
+
 **Share a selection with an external agent.** In Canvas or Board, select nodes such as the meeting time and the last bus. Choose **Copy for MCP**, review the project ID, node IDs, file paths, date and branches, then copy and paste into the external chat. Ask “Use these recall arguments to check the plan as of this date. Which notes support it?” Your selection and draft stay private until you share them. The MCP project scope in Settings controls which project files the client can read, including files outside your selection.
 
 **Follow MCP** shows new external edits in your current canvas view. Find the switch under **Follow** beside **Canvas docs** or in the top right in Chat. If you haven't set up the built-in agent, click **Follow MCP** directly. Move the canvas to take over or click **Pause MCP follow**. Keystave remembers your choice. You can still review edits in **History** and write permissions stay the same. **Return to start** restores your previous view and pauses following.

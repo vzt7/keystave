@@ -23,5 +23,12 @@
     ],
     "model_tag": "e5-small-w4a8-win-v1",
     "model_note": "**E5** now has a dedicated release. Keep your installed model, or download the {model} for offline setup."
+  },
+  "v0.1.7": {
+    "highlights": [
+      "**Canvas** zooms more smoothly on large graphs. Click the zoom percentage to fit the whole project or the current document.",
+      "**Review** lets you compare cited passages before connecting two notes or deciding whether to keep a disputed causal link.",
+      "**Reasoning effort** can be set separately for Chat and Extraction on each supported model."
+    ]
   }
 }
